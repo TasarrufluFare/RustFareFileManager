@@ -19,3 +19,12 @@ görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir p
 ## Consequences
 - Windows aramasının bir an görünmesi tamamen kalkmaz (küresel klavye kancası gerekir; ADR 0004 antivirüs sınırı).
 - Patlama yalnızca kendi pencere alanımızın ekran görüntüsünü kullanır; başka pencerelere dokunmaz.
+
+## Addendum (kullanıcı: "animasyon çok keskin, göz yoruyor")
+- Katman artık tıklamaları geçiren (katmanlı) pencere değil: katmanlı pencerede OpenGL yarı saydamlığı ve kenar
+  yumuşatması çalışmıyordu, parçacıklar sert ve opaktı. Normal saydam pencere + boş bölgeli `DwmEnableBlurBehindWindow`
+  (yalnızca alfa kanalı) kullanılır; pencere gizli oluşturulup saydamlık ayarlanınca gösterilir (ilk kare siyah olmaz).
+  Bedel: animasyon süresince (0,5 sn) o alana tıklama gitmez; pencere odak almaz.
+- Daha sakin: 0,5 sn, düşük hız (40–180 nokta/sn), yumuşak yavaşlama, hafif çekim, yuvarlatılmış kenarlı kareler,
+  baştan başlayan sönme. Ekran görüntüleriyle doğrulandı (60/200/380 ms).
+

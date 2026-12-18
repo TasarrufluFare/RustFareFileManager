@@ -2281,20 +2281,22 @@ pub fn sample_screen(rect: [i32; 4], cols: usize, rows: usize) -> Vec<[u8; 3]> {
     out
 }
 
-/// Tıklamaları geçiren (katmanlı) kendi penceremizde tam siyahı saydam yapar. Katmanlı pencerede
-/// OpenGL'in saydam pikselleri siyah görünür; renk anahtarıyla bunlar görünmez olur.
-pub fn set_black_color_key(hwnd: isize) {
-    let h = HWND(hwnd as *mut c_void);
-    unsafe {
-        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
-        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_COLORKEY);
-    }
-}
-
 /// Kendi penceremizi hemen gizler (kapanış animasyonu başlarken arama penceresi bir kare daha görünmesin).
 pub fn hide_window(hwnd: isize) {
     unsafe {
         let _ = ShowWindow(HWND(hwnd as *mut c_void), SW_HIDE);
+    }
+}
+
+/// Kendi saydam penceremizde piksel başına saydamlığı açar: boş bölgeli "arka planı bulanıklaştır"
+/// (bulanıklık yok, yalnızca alfa kanalı); OpenGL'in alfa 0 pikselleri arkadaki masaüstünü gösterir.
+pub fn enable_per_pixel_alpha(hwnd: isize) {
+    use windows::Win32::Graphics::Dwm::{DwmEnableBlurBehindWindow, DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND};
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+    unsafe {
+        let region = CreateRectRgn(0, 0, -1, -1);
+        let bb = DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION, fEnable: true.into(), hRgnBlur: region, fTransitionOnMaximized: false.into() };
+        let _ = DwmEnableBlurBehindWindow(HWND(hwnd as *mut c_void), &bb);
+        let _ = DeleteObject(region.into());
     }
 }
