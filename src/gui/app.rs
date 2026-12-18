@@ -159,6 +159,8 @@ pub struct Settings {
     pub search_neon_strength: f32,
     /// Arama penceresindeki öğelerin köşe yarıçapı (piksel).
     pub search_corner_radius: u8,
+    /// Arama penceresi kapanırken pikselleri saçılan patlama animasyonu (ADR 0006).
+    pub search_close_burst: bool,
     /// Aç/Kaydet pencereleri açılınca dosyayı Gezgin Fare'de seç (seçim kipi).
     pub dialog_pick: bool,
     /// `search_replace` açılmadan önceki görev çubuğu arama görünümü (kapatınca geri yüklenir).
@@ -333,6 +335,7 @@ impl Default for Settings {
             search_neon: true,
             search_neon_strength: 0.6,
             search_corner_radius: 12,
+            search_close_burst: true,
             dialog_pick: false,
             taskbar_search_prev: None,
             window_rect: None,
@@ -752,6 +755,8 @@ pub struct App {
     pub ctx: egui::Context,
     /// Açık Gezgin Fare arama penceresi (Windows araması yerine; ADR 0004).
     pub search_popup: crate::gui::search_popup::SearchPopup,
+    /// Süren kapanış patlaması.
+    pub burst: Option<crate::gui::burst::Burst>,
     /// İletişim kutusu seçim kipi: (Aç/Kaydet penceresi, seçimden önce tepsideydi mi). ADR 0004.
     pub pick: Option<(isize, bool)>,
     pub hwnd_set: bool,
@@ -855,6 +860,7 @@ impl App {
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
             search_popup: Default::default(),
+            burst: None,
             pick: None,
             hwnd_set: false,
             last_title: String::new(),
@@ -3154,6 +3160,7 @@ impl eframe::App for App {
         self.sync_jump_list();
         self.sync_shell_watch();
         self.show_search_popup(ctx);
+        self.show_burst(ctx);
         self.sync_background(ctx, frame);
         // Dizin değişiklikleri yalnızca görünür bir tüm bilgisayar araması ya da Arama ayarları
         // açıkken arayüzü yeniden çizdirsin.
@@ -3428,6 +3435,7 @@ fn style_visuals(ctx: &egui::Context) {
         }
     });
 }
+
 
 
 

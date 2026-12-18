@@ -515,6 +515,7 @@ impl App {
                 ui.add_enabled(self.settings.search_neon, egui::Slider::new(&mut self.settings.search_neon_strength, 0.1..=1.0).text("yoğunluk").show_value(false));
             });
             ui.add(egui::Slider::new(&mut self.settings.search_corner_radius, 0..=24).text("Köşe yuvarlaklığı (px)"));
+            ui.checkbox(&mut self.settings.search_close_burst, "Kapanırken patlama animasyonu (pikseller ekrana saçılır)");
         });
         ui.weak(
             "Windows araması açılınca kapatılır ve yazdığınız metinle Gezgin Fare'nin tüm bilgisayar araması \

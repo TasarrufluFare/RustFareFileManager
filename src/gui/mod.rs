@@ -2,6 +2,7 @@
 //! galeri, ayarlar ekranı, renkler, simge ve bulut durumu önbellekleri.
 
 pub mod app;
+pub mod burst;
 pub mod cloud;
 pub mod colors;
 pub mod gallery;

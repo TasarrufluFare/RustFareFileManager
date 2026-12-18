@@ -1,0 +1,21 @@
+# 0006. Arama penceresi kapanış patlaması ve görev çubuğu aç/kapa
+Date: 2026-12-18 · Status: Accepted · Agent: Claude Code (Opus 5.5) · Builds on: 0004, 0005
+
+## Context
+Kullanıcı: Gezgin Fare arama penceresi açıkken görev çubuğu arama düğmesine hızlı basınca Windows araması arada
+görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir patlama animasyonu olsun, Ayarlar'dan açılıp kapansın.
+
+## Decision
+1. **Aç/kapa:** Arayüz pencere durumunu izleyiciye bildirir (`shellwatch::set_search_popup_open`). Pencere açıkken
+   Windows araması gelirse aranın kendisi kapatılır, bizimki yeniden öne gelir (metin korunur). Pencere son 400 ms içinde
+   kapandıysa (düğmeye basınca odağı kaybetti) bu basış "kapat" sayılır: Windows araması kapatılır, yeniden açılmaz.
+2. **Patlama (`gui/burst.rs`, `search_close_burst`, varsayılan açık):** Kapanış karesinde arayüz yine tam çizilir;
+   pencerenin görüntüsü GDI ile ekrandan 48×36 ızgara olarak alınır (`win::sample_screen`, `CAPTUREBLT`; `GetDIBits`
+   bitmap seçili değilken). Pencere hemen gizlenir (DWM geçişi kapalı). Parçacıklar tıklamaları geçiren, odak almayan,
+   kenar yumuşatması kapalı bir katmanda 0,65 sn dışa saçılır, düşer ve küçülerek kaybolur.
+3. Katman katmanlı (layered) pencere olduğundan OpenGL'in saydam pikselleri siyah görünür: siyah renk anahtarı
+   (`LWA_COLORKEY`) ile saydam yapılır; bu yüzden yarı saydamlık yok (sönme yerine küçülme), tam siyah pikseller 1'e çekilir.
+
+## Consequences
+- Windows aramasının bir an görünmesi tamamen kalkmaz (küresel klavye kancası gerekir; ADR 0004 antivirüs sınırı).
+- Patlama yalnızca kendi pencere alanımızın ekran görüntüsünü kullanır; başka pencerelere dokunmaz.

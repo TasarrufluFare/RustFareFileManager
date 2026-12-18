@@ -221,7 +221,15 @@ impl App {
         let scale = self.ctx.native_pixels_per_point().unwrap_or(1.0);
         let w = win::work_area_at_cursor().map(|v| v as f32 / scale);
         let p = &mut self.search_popup;
+        if p.open {
+            // Zaten açık (Windows araması yeniden tetiklendi): metni koru, yalnızca öne getir.
+            p.opened_at = Some(Instant::now());
+            p.focused_once = false;
+            self.ctx.request_repaint();
+            return;
+        }
         p.open = true;
+        crate::platform::shellwatch::set_search_popup_open(true);
         p.text = text;
         p.pos = popup_pos(w, SIZE, self.settings.search_popup_top);
         p.focused_once = false;
@@ -312,6 +320,14 @@ impl App {
             action = ui(p, ctx, &root, &look, lists, &pinned);
         });
         let Some(action) = action else { return };
+        if !matches!(action, Action::TogglePin(_)) {
+            // Pencere hâlâ ekranda: görüntüsünü al, kapanırken saçılsın.
+            let h = win::find_own_window(TITLE);
+            if h != 0 {
+                let pos = self.search_popup.pos;
+                self.start_burst(h, Rect::from_min_size(pos, SIZE));
+            }
+        }
         match action {
             Action::TogglePin(t) => {
                 // Gezgin Fare'nin klasör sabitlemesine dokunma; yalnızca aramadaki sabitlemeler.
@@ -345,6 +361,7 @@ impl App {
             }
         }
         self.search_popup.open = false;
+        crate::platform::shellwatch::set_search_popup_open(false);
         if let Some(h) = self.search_popup.handle.take() {
             h.stop();
         }
@@ -500,6 +517,9 @@ const FOCUS_GRACE: Duration = Duration::from_millis(800);
 const FOCUS_GIVE_UP: Duration = Duration::from_secs(2);
 
 fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashSet<PathBuf>) -> Option<Action> {
+    // Kapanma kararı verilse de bu kare tam çizilir: kapanış animasyonu ekrandaki görüntüyü kullanır,
+    // boş kare gösterilirse pikseller siyah çıkar. Karar en sonda döndürülür.
+    let mut early: Option<Action> = None;
     p.frames += 1;
     let age = p.opened_at.map_or(Duration::ZERO, |t| t.elapsed());
     // İlk karelerde odak bilgisi ana pencereden gelir; güvenilmez.
@@ -509,19 +529,19 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
             p.focused_once = true;
         }
     } else if p.focused_once {
-        return Some(Action::Close);
+        early = Some(Action::Close);
     } else if age < FOCUS_GIVE_UP {
         // Odak yok ya da çalındı: yeniden öne getir.
         win::bring_to_front(win::find_own_window(TITLE));
         ctx.request_repaint_after(Duration::from_millis(50));
     } else {
-        return Some(Action::Close);
+        early = Some(Action::Close);
     }
     if age < FOCUS_GRACE {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
     if ctx.input(|i| i.viewport().close_requested()) || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-        return Some(Action::Close);
+        early = early.or(Some(Action::Close));
     }
     let n = lists.len();
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) && n > 0 {
@@ -534,10 +554,10 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
     if let Some(item) = lists.get(p.sel) {
         if reveal && item.kind != Kind::App {
-            return Some(Action::Reveal(item.target.clone()));
+            early = early.or(Some(Action::Reveal(item.target.clone())));
         }
         if open {
-            return Some(Action::Open(item.clone()));
+            early = early.or(Some(Action::Open(item.clone())));
         }
     }
     let mut action = None;
@@ -618,7 +638,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
             }
         });
     });
-    action
+    early.or(action)
 }
 
 #[cfg(test)]

@@ -2216,6 +2216,9 @@ pub fn style_popup_window(hwnd: isize, kind: i32, dark: bool) {
     unsafe {
         let round: i32 = 2; // DWMWCP_ROUND
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const i32 as *const c_void, 4);
+        // Gizlenirken Windows'un solma geçişi kapanış animasyonunun altında görünmesin.
+        let off: i32 = 1;
+        let _ = DwmSetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const i32 as *const c_void, 4);
         let d: i32 = dark as i32;
         let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const i32 as *const c_void, 4);
         if supports_backdrop() && kind > 1 {
@@ -2224,5 +2227,74 @@ pub fn style_popup_window(hwnd: isize, kind: i32, dark: bool) {
             let _ = DwmExtendFrameIntoClientArea(h, &m);
             let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as *const c_void, 4);
         }
+    }
+}
+
+/// Pencerenin ekrandaki dış dikdörtgeni (fiziksel piksel [sol, üst, sağ, alt]).
+pub fn window_rect(hwnd: isize) -> Option<[i32; 4]> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(HWND(hwnd as *mut c_void), &mut r) }.ok()?;
+    Some([r.left, r.top, r.right, r.bottom])
+}
+
+/// Ekranın `rect` bölgesini (fiziksel piksel [sol, üst, sağ, alt]) `cols`×`rows` ızgaraya bölüp her
+/// hücrenin ortasındaki rengi (RGB) satır satır döndürür. Kapanış animasyonu için kendi penceremizin
+/// görüntüsünü almakta kullanılır (GDI ekran kopyası). Alınamazsa boş.
+pub fn sample_screen(rect: [i32; 4], cols: usize, rows: usize) -> Vec<[u8; 3]> {
+    use windows::Win32::Graphics::Gdi::*;
+    let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+    if w <= 0 || h <= 0 || cols == 0 || rows == 0 {
+        return Vec::new();
+    }
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    let got = unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp.into());
+        // CAPTUREBLT: saydam/katmanlı pencereler (arama penceresi) de kopyaya girsin.
+        let ok = BitBlt(mem, 0, 0, w, h, Some(screen), rect[0], rect[1], SRCCOPY | CAPTUREBLT).is_ok();
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        // GetDIBits: bitmap bir cihaz bağlamına seçiliyken çağrılmamalı (Windows belgesi); önce ayır.
+        SelectObject(mem, old);
+        let lines = if ok { GetDIBits(mem, bmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS) } else { 0 };
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        lines
+    };
+    if got == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x = ((c as f32 + 0.5) * w as f32 / cols as f32) as usize;
+            let y = ((r as f32 + 0.5) * h as f32 / rows as f32) as usize;
+            let i = (y * w as usize + x) * 4; // BGRA
+            out.push([buf[i + 2], buf[i + 1], buf[i]]);
+        }
+    }
+    out
+}
+
+/// Tıklamaları geçiren (katmanlı) kendi penceremizde tam siyahı saydam yapar. Katmanlı pencerede
+/// OpenGL'in saydam pikselleri siyah görünür; renk anahtarıyla bunlar görünmez olur.
+pub fn set_black_color_key(hwnd: isize) {
+    let h = HWND(hwnd as *mut c_void);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_COLORKEY);
+    }
+}
+
+/// Kendi penceremizi hemen gizler (kapanış animasyonu başlarken arama penceresi bir kare daha görünmesin).
+pub fn hide_window(hwnd: isize) {
+    unsafe {
+        let _ = ShowWindow(HWND(hwnd as *mut c_void), SW_HIDE);
     }
 }

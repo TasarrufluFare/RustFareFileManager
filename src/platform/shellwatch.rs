@@ -70,6 +70,19 @@ enum PickOut {
 }
 static PICK_OUT: Mutex<Vec<PickOut>> = Mutex::new(Vec::new());
 
+/// Gezgin Fare arama penceresinin durumu: (açık mı, son kapanma anı). Windows araması düğmesine hızlı
+/// art arda basılınca aç/kapa davranışı için.
+static POPUP_STATE: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
+
+/// Arama penceresi açıldı/kapandı (Gezgin Fare arayüzünden bildirilir).
+pub fn set_search_popup_open(open: bool) {
+    let mut s = POPUP_STATE.lock().unwrap();
+    if s.0 && !open {
+        s.1 = Some(Instant::now());
+    }
+    s.0 = open;
+}
+
 /// Seçilen dosyaları `dlg` iletişim kutusuna gönderir: dosya adı alanına yazar ve "Aç/Kaydet"e basar.
 /// Birden çok dosya aynı klasörde olmalıdır (iletişim kutusu `"a" "b"` biçimini klasöre göre çözer).
 pub fn pick_send(dlg: isize, files: Vec<PathBuf>) {
@@ -270,16 +283,21 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
 /// Windows araması odak kaybında kapanmaz (odağı geri alır); bu yüzden Esc gönderilir, ama yalnızca
 /// o an öndeki pencere hâlâ aramaysa: tuş başka bir pencereye gidemez.
 unsafe fn on_windows_search(search: HWND) {
-    // Açılış (uncloak) ve öne gelme olayları art arda gelir: Gezgin Fare penceresini kısa sürede bir kez aç.
+    let (popup_open, closed_at) = *POPUP_STATE.lock().unwrap();
+    // Görev çubuğu düğmesi aç/kapa çalışır: Gezgin Fare penceresi az önce (düğmeye basılınca odağı
+    // kaybedip) kapandıysa bu basış "kapat" demektir; yeniden açma.
+    let toggle_off = !popup_open && closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+    // Açılış (uncloak) ve öne gelme olayları art arda gelir: kısa sürede bir kez işle. Pencere açıksa
+    // her seferinde bildir (Gezgin Fare penceresi yeniden öne gelsin).
     let fresh = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let fresh = s.last_search.is_none_or(|t| t.elapsed() > Duration::from_millis(800));
+        let fresh = popup_open || s.last_search.is_none_or(|t| t.elapsed() > Duration::from_millis(400));
         if fresh {
             s.last_search = Some(Instant::now());
         }
         fresh
     });
-    if fresh {
+    if fresh && !toggle_off {
         let text = unsafe { uia_focused_text() };
         CAPTURES.lock().unwrap().push(Capture::Search(text));
         wake();
