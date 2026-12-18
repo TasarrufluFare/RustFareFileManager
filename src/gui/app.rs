@@ -2836,6 +2836,16 @@ impl App {
             crate::platform::shellwatch::configure(cfg.clone(), move || ctx.request_repaint());
             self.watch_cfg = Some(cfg);
         }
+        // Windows araması yerine Gezgin Fare: görev çubuğu aramasını "yalnızca simge" yap, kapatınca
+        // eski görünümü geri yükle (yalnızca ayar değiştiği anda; kullanıcının sonraki seçimine karışmaz).
+        if self.settings.search_replace && self.settings.taskbar_search_prev.is_none() {
+            self.settings.taskbar_search_prev = Some(win::taskbar_search_mode());
+            win::set_taskbar_search_mode(Some(1));
+        } else if !self.settings.search_replace {
+            if let Some(prev) = self.settings.taskbar_search_prev.take() {
+                win::set_taskbar_search_mode(prev);
+            }
+        }
         let dir = self.tab().dir().map(|p| p.to_path_buf());
         crate::platform::shellwatch::set_current_folder(dir.as_deref());
         if !self.front_retry.is_empty() {

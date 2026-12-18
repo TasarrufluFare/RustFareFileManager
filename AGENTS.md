@@ -16,7 +16,7 @@ Windows 11 için Rust ile yazılmış dosya gezgini: egui (eframe 0.32) + Window
 | `src/main.rs` | giriş noktası, yazı tipleri, pencere |
 | `src/engine/` | arayüzsüz dosya motoru: `fsops` (dosya işlemleri, Entry), `index` (tüm bilgisayar dizini), `jobs` (arka plan işleri) |
 | `src/platform/` | Windows kabuğu: `win` (Shell/COM), `tray`, `shellwatch`, `jumplist`, `launch` |
-| `src/gui/` | egui ekranları: `app` (App, Settings, Tab), `ui`, `views`, `gallery`, `settings_ui`, `colors`, `icons`, `cloud` |
+| `src/gui/` | egui ekranları: `app` (App, Settings, Tab), `ui`, `views`, `gallery`, `settings_ui`, `colors`, `icons`, `cloud`, `search_popup` (Windows araması yerine açılan pencere) |
 | `installer/` | kurulum programı (ayrı crate) |
 | `examples/bench.rs`, `bench/` | hız ölçümü; sonuçlar `docs/BENCHMARK.md` |
 | `assets/` | simge ve exe kaynak dosyası |
@@ -41,3 +41,4 @@ Bağımlılıklar: `gui` → `platform` + `engine`. `engine` ↔ `platform` iki 
 - **Graphify'ı çalıştırma**: haritayı kullanıcı günceller (`/graphify` veya `graphify update .`). Kod taşındıysa kullanıcıdan iste.
 - Geniş aramaları alt ajana ver; ana bağlama yalnızca sonucu al.
 - Küçük adımlar: her adım sonunda `cargo build` + `cargo test`.
+- **Antivirüs sınırı (ADR 0004):** küresel klavye kancası, kod/DLL enjeksiyonu, süreç öldürme, kayıt defteriyle süreç yönlendirme yok. Başka programlarla tümleşme yalnızca süreç dışı `SetWinEventHook`, UI Automation ve pencere mesajlarıyla.

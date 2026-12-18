@@ -495,6 +495,28 @@ impl App {
              değiştirilemez; bunun için programlara kod enjekte etmek gerekir ve güvenli değildir. \
              Bu özellikler Gezgin Fare çalışırken (penceresi açık ya da tepside) etkindir.",
         );
+        ui.add_space(4.0);
+        ui.checkbox(&mut self.settings.dialog_pick, "Aç/Kaydet penceresi açılınca dosyayı Gezgin Fare'de seç");
+        ui.weak(
+            "Pencere açılınca Gezgin Fare seçim kipinde öne gelir: dosyayı çift tıklayın ya da Enter'a basın, \
+             dosya o pencereye gönderilip onaylanır (aynı klasörden birden çok dosya seçilebilir). Kaydederken \
+             \"Bu klasörü seç\" ile pencereyi o klasöre götürün; Esc iptal eder.",
+        );
+        ui.add_space(4.0);
+        ui.checkbox(&mut self.settings.search_replace, "Windows araması (Win+S, görev çubuğu) yerine Gezgin Fare arama penceresini aç");
+        ui.add_enabled_ui(self.settings.search_replace, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Arama penceresinin yeri:");
+                ui.radio_value(&mut self.settings.search_popup_top, false, "Görev çubuğunun üstü");
+                ui.radio_value(&mut self.settings.search_popup_top, true, "Ekranın üst ortası");
+            });
+        });
+        ui.weak(
+            "Windows araması açılınca kapatılır ve yazdığınız metinle Gezgin Fare'nin tüm bilgisayar araması \
+             açılır (Enter: aç, Ctrl+Enter: konumunu göster, Esc: kapat). Açıkken görev çubuğundaki arama \
+             yalnızca simge olarak gösterilir; kapatınca eski görünümü geri gelir. Görev çubuğundaki simgenin \
+             kendisi Windows'a aittir ve temalandırılamaz.",
+        );
 
         Self::section(ui, "Görev çubuğu");
         ui.checkbox(&mut self.settings.jump_list, "Görev çubuğunda sağ tıklayınca sabitlenmiş ve sık kullanılan klasörleri göster");
