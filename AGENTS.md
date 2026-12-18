@@ -16,7 +16,7 @@ Windows 11 için Rust ile yazılmış dosya gezgini: egui (eframe 0.32) + Window
 | `src/main.rs` | giriş noktası, yazı tipleri, pencere |
 | `src/engine/` | arayüzsüz dosya motoru: `fsops` (dosya işlemleri, Entry), `index` (tüm bilgisayar dizini), `jobs` (arka plan işleri) |
 | `src/platform/` | Windows kabuğu: `win` (Shell/COM), `tray`, `shellwatch`, `jumplist`, `launch` |
-| `src/gui/` | egui ekranları: `app` (App, Settings, Tab), `ui`, `views`, `gallery`, `settings_ui`, `colors`, `icons`, `cloud`, `search_popup` (Windows araması yerine açılan pencere) |
+| `src/gui/` | egui ekranları: `app` (App, Settings, Tab), `ui`, `views`, `gallery`, `settings_ui`, `colors`, `icons`, `cloud`, `search_popup` ("Gezgin Ara" düğmesiyle açılan arama penceresi) |
 | `installer/` | kurulum programı (ayrı crate) |
 | `examples/bench.rs`, `bench/` | hız ölçümü; sonuçlar `docs/BENCHMARK.md` |
 | `assets/` | simge ve exe kaynak dosyası |

@@ -13,9 +13,7 @@
 //! 3. **İletişim kutusu seçim kipi:** Ayar açıkken Aç/Kaydet penceresi öne gelince Gezgin Fare
 //!    seçim kipinde öne gelir; seçilen dosyalar kutunun dosya adı alanına yazılıp "Aç/Kaydet"e
 //!    basılır (`pick_send`, `pick_goto`). Yalnızca pencere mesajları; enjeksiyon yok.
-//! 4. **Windows araması yerine Gezgin Fare:** Öne gelen pencere `SearchHost.exe` sürecine aitse
-//!    yazılmış metin UI Automation ile okunur, arama (hâlâ öndeyse) Esc ile kapatılır ve Gezgin Fare
-//!    arama penceresi açılır (ADR 0004). Küresel klavye kancası kullanılmaz.
+
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -41,8 +39,6 @@ pub struct Config {
     pub dialog_hotkey: bool,
     /// İletişim kutusu açılınca kendiliğinden Gezgin Fare'deki klasöre git.
     pub dialog_auto: bool,
-    /// Windows araması öne gelince kapat ve Gezgin Fare arama penceresini aç.
-    pub search_replace: bool,
     /// Aç/Kaydet penceresi öne gelince Gezgin Fare'yi seçim kipinde öne getir.
     pub dialog_pick: bool,
     /// Test kipi: yalnızca bu klasörün altındaki Gezgin pencerelerini yakala.
@@ -56,8 +52,6 @@ pub enum Capture {
     Folder { dir: PathBuf, select: Vec<PathBuf> },
     ThisPc,
     Home,
-    /// Windows araması kapatıldı; kullanıcının o ana kadar yazdığı metinle arama penceresini aç.
-    Search(String),
     /// Bu Aç/Kaydet penceresi (`dlg`, HWND değeri) için seçim kipine gir. `was_hidden`: Gezgin Fare
     /// o an tepsideydi; seçim bitince tepsiye geri döner.
     Pick { dlg: isize, was_hidden: bool },
@@ -69,19 +63,6 @@ enum PickOut {
     Dir(isize, PathBuf),
 }
 static PICK_OUT: Mutex<Vec<PickOut>> = Mutex::new(Vec::new());
-
-/// Gezgin Fare arama penceresinin durumu: (açık mı, son kapanma anı). Windows araması düğmesine hızlı
-/// art arda basılınca aç/kapa davranışı için.
-static POPUP_STATE: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
-
-/// Arama penceresi açıldı/kapandı (Gezgin Fare arayüzünden bildirilir).
-pub fn set_search_popup_open(open: bool) {
-    let mut s = POPUP_STATE.lock().unwrap();
-    if s.0 && !open {
-        s.1 = Some(Instant::now());
-    }
-    s.0 = open;
-}
 
 /// Seçilen dosyaları `dlg` iletişim kutusuna gönderir: dosya adı alanına yazar ve "Aç/Kaydet"e basar.
 /// Birden çok dosya aynı klasörde olmalıdır (iletişim kutusu `"a" "b"` biçimini klasöre göre çözer).
@@ -124,7 +105,7 @@ fn cfg() -> Config {
 /// Ayarları uygular; gerekiyorsa izleyici iş parçacığını başlatır. Birden çok Gezgin Fare
 /// süreci varsa yalnızca biri izler (adlandırılmış mutex).
 pub fn configure(c: Config, waker: impl Fn() + Send + 'static) {
-    let any = c.capture_explorer || c.dialog_hotkey || c.dialog_auto || c.search_replace || c.dialog_pick;
+    let any = c.capture_explorer || c.dialog_hotkey || c.dialog_auto || c.dialog_pick;
     *CFG.lock().unwrap() = Some(c);
     *WAKER.lock().unwrap() = Some(Box::new(waker));
     if !any || STARTED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -167,13 +148,6 @@ struct State {
     restore: Option<(HWND, String, Instant, bool)>,
     /// Seçim kipi istenmiş iletişim kutuları (her kutu için bir kez).
     pick_done: HashSet<isize>,
-    /// Son Windows araması yakalama anı: Esc ile kapanırken gelen tekrar olayları yok sayılır.
-    last_search: Option<Instant>,
-    /// Son gönderilen Esc: bir açılışta açılma ve öne gelme olayları art arda gelir; ikinci Esc, arama
-    /// kapandıktan sonra öne gelen Gezgin Fare penceresine gidip onu kapatıyordu.
-    last_esc: Option<Instant>,
-    /// Gezgin'de bırakılmasına karar verilen pencereler (Denetim Masası, test kökü dışı…).
-    /// Yeniden gösterilince gelen "gösterildi" olayı onları tekrar yakalamasın.
     released: HashSet<isize>,
 }
 
@@ -185,8 +159,6 @@ thread_local! {
         auto_due: None,
         restore: None,
         pick_done: HashSet::new(),
-        last_search: None,
-        last_esc: None,
         released: HashSet::new(),
     });
 }
@@ -197,8 +169,6 @@ unsafe fn run() {
         let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         let _h1: HWINEVENTHOOK = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, flags);
         let _h2: HWINEVENTHOOK = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_event), 0, 0, flags);
-        // Windows 11 araması hep vardır ve gizlenip (cloak) açılır: açıldığı an, öne gelmeden önce yakalamak için.
-        let _h3: HWINEVENTHOOK = SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, None, Some(on_event), 0, 0, flags);
         let _ = SetTimer(None, 0, TIMER_MS, Some(on_timer));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -240,22 +210,11 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
             }
         } else if event == EVENT_SYSTEM_FOREGROUND {
             on_foreground(hwnd, &class, &c);
-        } else if event == EVENT_OBJECT_UNCLOAKED && c.search_replace && is_windows_search(hwnd) {
-            on_windows_search(hwnd);
         }
     }
 }
 
 unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
-    // Gezgin Fare arama penceresi açıkken öndeki pencere değişti (ör. görev çubuğuna basıldı): pencere
-    // hemen kontrol edip kapansın; yoksa kapanma 250 ms'e kadar gecikir ve aç/kapa yanlış sezilirdi.
-    if POPUP_STATE.lock().unwrap().0 {
-        wake();
-    }
-    if c.search_replace && is_windows_search(hwnd) {
-        unsafe { on_windows_search(hwnd) };
-        return;
-    }
     let is_dialog = class == "#32770" && unsafe { find_filename_edit(hwnd).is_some() };
     if is_dialog && c.dialog_pick {
         let first = STATE.with(|s| s.borrow_mut().pick_done.insert(hwnd.0 as isize));
@@ -286,113 +245,6 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
             }
         }
     });
-}
-
-/// Windows araması öne geldi: yazılmış metni al, aramayı kapat, Gezgin Fare'ye ilet.
-/// Windows araması odak kaybında kapanmaz (odağı geri alır); bu yüzden Esc gönderilir, ama yalnızca
-/// o an öndeki pencere hâlâ aramaysa: tuş başka bir pencereye gidemez.
-unsafe fn on_windows_search(search: HWND) {
-    let (popup_open, closed_at) = *POPUP_STATE.lock().unwrap();
-    // Görev çubuğu düğmesi aç/kapa çalışır: Gezgin Fare penceresi az önce (düğmeye basılınca odağı
-    // kaybedip) kapandıysa bu basış "kapat" demektir; yeniden açma.
-    let toggle_off = is_toggle_off(popup_open, closed_at.map(|t| t.elapsed()));
-    // Açılış (uncloak) ve öne gelme olayları art arda gelir: kısa sürede bir kez işle. Pencere açıksa
-    // her seferinde bildir (Gezgin Fare penceresi yeniden öne gelsin).
-    let fresh = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let fresh = popup_open || is_new_opening(s.last_search.map(|t| t.elapsed()));
-        if fresh {
-            s.last_search = Some(Instant::now());
-        }
-        fresh
-    });
-    if fresh && !toggle_off {
-        let text = unsafe { uia_focused_text() };
-        CAPTURES.lock().unwrap().push(Capture::Search(text));
-        wake();
-    }
-    // Kapatma her olayda denenir (öne gelme açılıştan sonra gelebilir), ama yalnızca arama öndeyken ve
-    // kısa sürede bir kez: tuş eşzamansız işlenir, ikinci Esc bir sonraki öndeki pencereye gider.
-    // Önce öndeki pencere kontrol edilir: arama henüz öne gelmemişken (açılma olayı) zamanlayıcı başlarsa
-    // hemen ardından gelen öne gelme olayındaki asıl Esc engellenirdi.
-    let esc_ok = || {
-        STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            let ok = is_new_opening(s.last_esc.map(|t| t.elapsed()));
-            if ok {
-                s.last_esc = Some(Instant::now());
-            }
-            ok
-        })
-    };
-    unsafe {
-        if GetForegroundWindow() == search && esc_ok() {
-            use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
-            keybd_event(0x1B, 0, Default::default(), 0); // VK_ESCAPE
-            keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
-        }
-    }
-}
-
-/// Aynı açılışın art arda gelen olayları (açılma + öne gelme, ~10 ms arayla) tek sayılır. Daha uzun
-/// tutulursa peş peşe tıklamada ikinci tıklamanın Esc'i engellenir ve Windows araması açık kalır.
-const SAME_OPENING: Duration = Duration::from_millis(150);
-/// Gezgin Fare penceresi bu kadar süre önce kapandıysa gelen Windows araması, kapatmak için basılan
-/// düğmenin sonucudur (basma → odak kaybı → bırakma → Windows araması açılır): yeniden açma.
-const TOGGLE_OFF_WINDOW: Duration = Duration::from_millis(250);
-
-/// Önceki olaydan bu yana geçen süreye göre bu olay yeni bir açılış mı?
-fn is_new_opening(last_ago: Option<Duration>) -> bool {
-    last_ago.is_none_or(|d| d > SAME_OPENING)
-}
-
-/// Windows araması, düğmeye basılarak Gezgin Fare penceresini kapatmanın yan etkisi mi?
-fn is_toggle_off(popup_open: bool, closed_ago: Option<Duration>) -> bool {
-    !popup_open && closed_ago.is_some_and(|d| d < TOGGLE_OFF_WINDOW)
-}
-
-/// Öndeki pencere Windows araması mı (ör. fare görev çubuğu arama düğmesinin üzerine gelince açılan
-/// önizleme)? Gezgin Fare arama penceresi bu durumda odak kaybını "kapat" saymaz.
-pub fn foreground_is_windows_search() -> bool {
-    is_windows_search(unsafe { GetForegroundWindow() })
-}
-
-/// Pencere Windows aramasına mı ait (Windows 11: SearchHost.exe, Windows 10: SearchApp.exe)?
-fn is_windows_search(h: HWND) -> bool {
-    matches!(process_name(h).to_ascii_lowercase().as_str(), "searchhost.exe" | "searchapp.exe")
-}
-
-/// Pencerenin sahibi olan sürecin dosya adı (ör. `SearchHost.exe`); okunamazsa boş.
-fn process_name(h: HWND) -> String {
-    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-    let Ok(p) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return String::new() };
-    let mut buf = [0u16; 512];
-    let mut n = buf.len() as u32;
-    let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n) }.is_ok();
-    unsafe {
-        let _ = CloseHandle(p);
-    }
-    if !ok {
-        return String::new();
-    }
-    String::from_utf16_lossy(&buf[..n as usize]).rsplit('\\').next().unwrap_or("").to_string()
-}
-
-/// Klavye odağındaki denetimin metni (UI Automation "Value"); Windows arama kutusuna yazılanı okur.
-unsafe fn uia_focused_text() -> String {
-    use windows::Win32::System::Variant::VT_BSTR;
-    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_ValueValuePropertyId};
-    unsafe {
-        let Ok(a) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return String::new() };
-        let Ok(v) = a.GetFocusedElement().and_then(|e| e.GetCurrentPropertyValue(UIA_ValueValuePropertyId)) else { return String::new() };
-        let inner = &*v.Anonymous.Anonymous;
-        if inner.vt != VT_BSTR {
-            return String::new();
-        }
-        inner.Anonymous.bstrVal.to_string().trim().to_string()
-    }
 }
 
 /// Seçim kipinin sonucunu iletişim kutusuna uygular (izleyici iş parçacığında).
@@ -676,24 +528,8 @@ pub(crate) unsafe fn dialog_goto(dlg: HWND, dir: &Path) {
 
 #[cfg(test)]
 mod pick_tests {
-    use super::{dialog_names, is_new_opening, is_toggle_off, SAME_OPENING, TOGGLE_OFF_WINDOW};
+    use super::dialog_names;
     use std::path::PathBuf;
-    use std::time::Duration;
-
-    #[test]
-    fn rapid_clicks_are_new_openings_but_duplicate_events_are_not() {
-        assert!(is_new_opening(None));
-        assert!(!is_new_opening(Some(Duration::from_millis(10)))); // açılma + öne gelme olayı
-        assert!(is_new_opening(Some(SAME_OPENING + Duration::from_millis(1)))); // sonraki tıklama
-    }
-
-    #[test]
-    fn closing_by_button_is_toggle_off_only_shortly_after_close() {
-        assert!(is_toggle_off(false, Some(Duration::from_millis(100))));
-        assert!(!is_toggle_off(false, Some(TOGGLE_OFF_WINDOW + Duration::from_millis(1)))); // yeni tıklama: aç
-        assert!(!is_toggle_off(true, Some(Duration::from_millis(100)))); // pencere açık: kapatma değil
-        assert!(!is_toggle_off(false, None));
-    }
 
     #[test]
     fn dialog_names_quotes_file_names_only() {

@@ -17,7 +17,7 @@ Kodda ve dokümanlarda bu adları aynen kullan. Tanım değişirse burayı ve il
 | **shell watch** | `src/platform/shellwatch.rs` | Windows dosya iletişim kutularını izleyip RustFare'e yönlendirme. |
 | **jump list** | `src/platform/jumplist.rs` | Görev çubuğu atlama listesi (sık klasörler). |
 | **tray** | `src/platform/tray.rs` | Bildirim alanı simgesi ve otomatik başlatma. |
-| **SearchPopup** | `src/gui/search_popup.rs` | Windows araması yerine açılan, temalı tüm bilgisayar arama penceresi (egui ikinci viewport). |
+| **SearchPopup** | `src/gui/search_popup.rs` | "Gezgin Ara" düğmesiyle açılan, temalı tüm bilgisayar arama penceresi (egui ikinci viewport); Windows aramasına dokunmaz. |
 | **seçim kipi (pick)** | `App::pick`, `shellwatch::pick_send` | Başka programın Aç/Kaydet penceresi için dosyayı Gezgin Fare'de seçip o pencereye gönderme. |
 | **Burst** | `src/gui/burst.rs` | Arama penceresi kapanırken pikselleri ekrana saçılan animasyon (ayardan kapatılabilir). |
 | **Gezgin Ara** | `win::create_search_shortcut`, `--search` | Görev çubuğuna sabitlenen ayrı büyüteç düğmesi; çalışan Gezgin Fare'de arama penceresini açar (ADR 0007). |

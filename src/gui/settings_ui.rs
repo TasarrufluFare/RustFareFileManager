@@ -517,8 +517,8 @@ impl App {
              vermediği için sabitleme işini bir kez siz yaparsınız.",
         );
         ui.add_space(4.0);
-        ui.checkbox(&mut self.settings.search_replace, "Windows araması (Win+S, görev çubuğu) yerine Gezgin Fare arama penceresini aç");
-        ui.add_enabled_ui(self.settings.search_replace, |ui| {
+        ui.label("Gezgin Ara penceresi:");
+        ui.indent("gezgin-ara", |ui| {
             ui.horizontal(|ui| {
                 ui.label("Arama penceresinin yeri:");
                 ui.radio_value(&mut self.settings.search_popup_top, false, "Görev çubuğunun üstü");
@@ -531,12 +531,6 @@ impl App {
             ui.add(egui::Slider::new(&mut self.settings.search_corner_radius, 0..=24).text("Köşe yuvarlaklığı (px)"));
             ui.checkbox(&mut self.settings.search_close_burst, "Kapanırken patlama animasyonu (pikseller ekrana saçılır)");
         });
-        ui.weak(
-            "Windows araması açılınca kapatılır ve yazdığınız metinle Gezgin Fare'nin tüm bilgisayar araması \
-             açılır (Enter: aç, Ctrl+Enter: konumunu göster, Esc: kapat). Açıkken görev çubuğundaki arama \
-             yalnızca simge olarak gösterilir; kapatınca eski görünümü geri gelir. Görev çubuğundaki simgenin \
-             kendisi Windows'a aittir ve temalandırılamaz.",
-        );
 
         Self::section(ui, "Görev çubuğu");
         ui.checkbox(&mut self.settings.jump_list, "Görev çubuğunda sağ tıklayınca sabitlenmiş ve sık kullanılan klasörleri göster");

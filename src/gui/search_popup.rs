@@ -1,5 +1,5 @@
-//! Gezgin Fare arama penceresi (ADR 0004, 0005): Windows araması (Win+S, görev çubuğu) yerine açılan
-//! pencere. Ana pencereyle aynı egui bağlamını paylaşır; tema kendiliğinden uygulanır, arka plan efekti
+//! Gezgin Fare arama penceresi (ADR 0005, 0007, 0008): görev çubuğundaki "Gezgin Ara" düğmesiyle (`--search`)
+//! açılan pencere; Windows aramasına dokunmaz. Ana pencereyle aynı egui bağlamını paylaşır; tema kendiliğinden uygulanır, arka plan efekti
 //! (Akrilik/Mika) ve panel saydamlığı ana pencereden alınır.
 //!
 //! - Arama kutusu boşken: Sabitlenenler, Uygulamalar (`shell:AppsFolder`), Son kullanılanlar.
@@ -284,7 +284,6 @@ impl App {
             return;
         }
         p.open = true;
-        crate::platform::shellwatch::set_search_popup_open(true);
         p.text = text;
         p.pos = popup_pos(w, SIZE, self.settings.search_popup_top);
         p.focused_once = false;
@@ -421,7 +420,6 @@ impl App {
             }
         }
         self.search_popup.open = false;
-        crate::platform::shellwatch::set_search_popup_open(false);
         if let Some(h) = self.search_popup.handle.take() {
             h.stop();
         }
@@ -561,11 +559,9 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-/// Açılıştan sonra odak kaybının sayılmadığı süre: Windows araması Esc ile kapanırken odağı önceki
-/// pencereye (tepsideyken görünmez ana pencereye) verir; bu süre içinde pencere yeniden öne getirilir.
+/// Açılıştan sonra odak kaybının sayılmadığı süre: düğmeye basınca odak bir an başka pencerede kalabilir;
+/// bu süre içinde pencere yeniden öne getirilir.
 const FOCUS_GRACE: Duration = Duration::from_millis(800);
-/// Açılıştan sonra Esc'in yok sayıldığı süre (bkz. `ui`).
-const ESC_GRACE: Duration = Duration::from_millis(1000);
 
 fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashMap<PathBuf, Pin>) -> Option<Action> {
     // Kapanma kararı verilse de bu kare tam çizilir: kapanış animasyonu ekrandaki görüntüyü kullanır,
@@ -575,18 +571,16 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     let age = p.opened_at.map_or(Duration::ZERO, |t| t.elapsed());
     // Açıkken girdi gecikmeden işlensin (tepsideyken çizim döngüsü kendiliğinden uyanmaz).
     ctx.request_repaint_after(Duration::from_millis(250));
-    // Odak doğrudan Windows'tan okunur: egui'nin ikinci pencere için bildirdiği odak, pencere Windows
-    // araması üzerinden açılınca hiç "true" olmuyordu (tanı günlüğü: her açılış 2 sn sonra kapanıyordu).
+    // Odak doğrudan Windows'tan okunur: egui'nin ikinci pencere için bildirdiği odak güvenilir değil
+    // (ADR 0006: her açılış 2 sn sonra kapanıyordu).
     let me = win::find_own_window(TITLE);
     let fg = win::foreground_window();
-    let fg_search = crate::platform::shellwatch::foreground_is_windows_search();
     if me != 0 && fg == me {
         if age >= FOCUS_GRACE {
             p.focused_once = true;
         }
-    } else if fg_search || age < FOCUS_GRACE {
-        // Yeni açıldı ya da odağı Windows araması aldı (görev çubuğu düğmesinin üzerine gelme/basma):
-        // kapanma; öne getirmeyi dene (izleyici Windows aramasını kapatır).
+    } else if age < FOCUS_GRACE {
+        // Yeni açıldı: kapanma, öne getirmeyi dene.
         win::bring_to_front(me);
         ctx.request_repaint_after(Duration::from_millis(50));
     } else if p.focused_once {
@@ -602,9 +596,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     if age < FOCUS_GRACE {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
-    // Açılıştan sonraki ilk saniyedeki Esc, Windows aramasını kapatmak için gönderilen tuştan artakalmış
-    // olabilir (tepsideyken çizim döngüsü uyuduğu için bir sonraki fare hareketinde işlenir): yok say.
-    let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) && age > ESC_GRACE;
+    let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
     if ctx.input(|i| i.viewport().close_requested()) || esc {
         early = early.or(Some(Action::Close));
     }

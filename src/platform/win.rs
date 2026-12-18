@@ -2265,45 +2265,6 @@ pub fn window_exists(hwnd: isize) -> bool {
     unsafe { IsWindow(Some(HWND(hwnd as *mut c_void))).as_bool() }
 }
 
-const SEARCH_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Search";
-const SEARCH_MODE: &str = "SearchboxTaskbarMode";
-
-/// Görev çubuğu arama görünümü (`SearchboxTaskbarMode`: 0 gizli, 1 yalnızca simge, 2 arama kutusu,
-/// 3 simge ve etiket). Değer yoksa (Windows varsayılanı) `None`.
-pub fn taskbar_search_mode() -> Option<u32> {
-    let path = wide(SEARCH_KEY);
-    let name = wide(SEARCH_MODE);
-    let mut v = 0u32;
-    let mut len = 4u32;
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut c_void), Some(&mut len)) }
-        .is_ok()
-        .then_some(v)
-}
-
-/// Görev çubuğu arama görünümünü yazar (`None`: değeri siler, Windows varsayılanına döner) ve
-/// görev çubuğuna ayar değişikliğini bildirir. Windows Ayarlar'daki aynı kullanıcı ayarıdır (ADR 0004).
-pub fn set_taskbar_search_mode(v: Option<u32>) {
-    let path = wide(SEARCH_KEY);
-    let name = wide(SEARCH_MODE);
-    unsafe {
-        let mut key = HKEY::default();
-        if RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None).is_err() {
-            return;
-        }
-        match v {
-            Some(v) => {
-                let _ = RegSetValueExW(key, PCWSTR(name.as_ptr()), None, REG_DWORD, Some(&v.to_le_bytes()));
-            }
-            None => {
-                let _ = RegDeleteValueW(key, PCWSTR(name.as_ptr()));
-            }
-        }
-        let _ = RegCloseKey(key);
-        let area = wide("TraySettings");
-        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(area.as_ptr() as isize), SMTO_ABORTIFHUNG, 500, None);
-    }
-}
-
 /// Arama penceresi gibi ikincil, çerçevesiz bir pencereye Windows 11 görünümü verir: yuvarlak köşe,
 /// koyu/açık tema ve ana pencereyle aynı arka plan efekti (`kind`: DWMWA_SYSTEMBACKDROP_TYPE değeri;
 /// 1 = yok, 2 = Mika, 3 = Akrilik, 4 = Mika Alt).

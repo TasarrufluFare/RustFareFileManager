@@ -147,8 +147,6 @@ pub struct Settings {
     pub dialog_hotkey: bool,
     /// Dosya iletişim kutusu açılınca kendiliğinden Gezgin Fare'deki klasöre git.
     pub dialog_auto: bool,
-    /// Windows araması (Win+S, görev çubuğu) yerine Gezgin Fare arama penceresini aç (ADR 0004).
-    pub search_replace: bool,
     /// Arama penceresi ekranın üst ortasında açılsın (false: görev çubuğunun üstünde).
     pub search_popup_top: bool,
     /// Arama penceresinde sabitlenmiş uygulama/dosya/klasörler (uygulamalar `shell:AppsFolder\…`).
@@ -163,9 +161,6 @@ pub struct Settings {
     pub search_close_burst: bool,
     /// Aç/Kaydet pencereleri açılınca dosyayı Gezgin Fare'de seç (seçim kipi).
     pub dialog_pick: bool,
-    /// `search_replace` açılmadan önceki görev çubuğu arama görünümü (kapatınca geri yüklenir).
-    /// `Some(None)`: değer yoktu.
-    pub taskbar_search_prev: Option<Option<u32>>,
     /// Pencerenin normal (büyütülmemiş) dış dikdörtgeni ve büyütülmüş olup olmadığı.
     pub window_rect: Option<[i32; 4]>,
     pub window_max: bool,
@@ -329,7 +324,6 @@ impl Default for Settings {
             capture_explorer: true,
             dialog_hotkey: true,
             dialog_auto: false,
-            search_replace: false,
             search_popup_top: false,
             search_pins: Vec::new(),
             search_neon: true,
@@ -337,7 +331,6 @@ impl Default for Settings {
             search_corner_radius: 12,
             search_close_burst: true,
             dialog_pick: false,
-            taskbar_search_prev: None,
             window_rect: None,
             window_max: false,
             colors: crate::gui::colors::Colors { tint_strength: 0.35, ..Default::default() },
@@ -2845,7 +2838,6 @@ impl App {
             capture_explorer: capture,
             dialog_hotkey: self.settings.dialog_hotkey,
             dialog_auto: self.settings.dialog_auto,
-            search_replace: self.settings.search_replace,
             dialog_pick: self.settings.dialog_pick,
             test_root,
         };
@@ -2853,16 +2845,6 @@ impl App {
             let ctx = self.ctx.clone();
             crate::platform::shellwatch::configure(cfg.clone(), move || ctx.request_repaint());
             self.watch_cfg = Some(cfg);
-        }
-        // Windows araması yerine Gezgin Fare: görev çubuğu aramasını "yalnızca simge" yap, kapatınca
-        // eski görünümü geri yükle (yalnızca ayar değiştiği anda; kullanıcının sonraki seçimine karışmaz).
-        if self.settings.search_replace && self.settings.taskbar_search_prev.is_none() {
-            self.settings.taskbar_search_prev = Some(win::taskbar_search_mode());
-            win::set_taskbar_search_mode(Some(1));
-        } else if !self.settings.search_replace {
-            if let Some(prev) = self.settings.taskbar_search_prev.take() {
-                win::set_taskbar_search_mode(prev);
-            }
         }
         let dir = self.tab().dir().map(|p| p.to_path_buf());
         crate::platform::shellwatch::set_current_folder(dir.as_deref());
@@ -2890,10 +2872,6 @@ impl App {
                 }
                 crate::platform::shellwatch::Capture::ThisPc => self.new_tab(Loc::ThisPc),
                 crate::platform::shellwatch::Capture::Home => self.new_tab(Loc::Home),
-                crate::platform::shellwatch::Capture::Search(text) => {
-                    self.open_search_popup(text);
-                    return;
-                }
                 crate::platform::shellwatch::Capture::Pick { dlg, was_hidden } => {
                     // Önceki seçim sürerken yeni kutu gelirse "tepsiye dön" bilgisi korunur.
                     let was_hidden = was_hidden || self.pick.is_some_and(|p| p.1);
