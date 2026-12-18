@@ -11,9 +11,9 @@ use eframe::egui;
 use notify::Watcher;
 use serde::{Deserialize, Serialize};
 
-use crate::fsops::{self, Conflict, Entry, SearchHandle, SortKey, TransferMode};
+use crate::engine::fsops::{self, Conflict, Entry, SearchHandle, SortKey, TransferMode};
 use crate::icons::IconCache;
-use crate::jobs::{self, Jobs, RedoKind, UndoAction};
+use crate::engine::jobs::{self, Jobs, RedoKind, UndoAction};
 use crate::win;
 
 // ---------------------------------------------------------------------------
@@ -1407,14 +1407,14 @@ impl App {
         }
         let ctx = self.ctx.clone();
         if self.settings.search_global || self.tabs[i].dir().is_none() {
-            if !crate::index::enabled() {
+            if !crate::engine::index::enabled() {
                 self.error("Tüm bilgisayarda arama kapalı. Ayarlar > Arama bölümünden açabilirsiniz.");
                 return;
             }
             let tab = &mut self.tabs[i];
-            tab.search_gen = crate::index::generation();
+            tab.search_gen = crate::engine::index::generation();
             tab.search_at = Instant::now();
-            tab.search = Some(crate::index::spawn_query(q, move || ctx.request_repaint()));
+            tab.search = Some(crate::engine::index::spawn_query(q, move || ctx.request_repaint()));
         } else {
             let tab = &mut self.tabs[i];
             let root = tab.dir().map(|p| p.to_path_buf()).unwrap();
@@ -1449,7 +1449,7 @@ impl App {
         if !h.global || !h.done.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let g = crate::index::generation();
+        let g = crate::engine::index::generation();
         if g == tab.search_gen {
             return;
         }
@@ -1462,7 +1462,7 @@ impl App {
         let tab = &mut self.tabs[i];
         tab.search_gen = g;
         tab.search_at = Instant::now();
-        let old = tab.search.replace(crate::index::spawn_query(q, move || ctx.request_repaint()));
+        let old = tab.search.replace(crate::engine::index::spawn_query(q, move || ctx.request_repaint()));
         // Eski sonuçlar yenisi gelene kadar görünür kalsın.
         if let (Some(old), Some(new)) = (old, &tab.search) {
             *new.results.lock().unwrap() = std::mem::take(&mut *old.results.lock().unwrap());
@@ -1474,20 +1474,20 @@ impl App {
     /// Ayarlara göre tüm bilgisayar dizinini başlatır, yeniden yapılandırır veya kapatır.
     pub fn sync_index(&mut self) {
         if !self.settings.index_enabled {
-            if crate::index::enabled() {
-                crate::index::disable();
+            if crate::engine::index::enabled() {
+                crate::engine::index::disable();
             }
             return;
         }
-        let cfg = crate::index::Config {
-            roots: crate::index::default_roots(&self.settings.index_skip_drives),
+        let cfg = crate::engine::index::Config {
+            roots: crate::engine::index::default_roots(&self.settings.index_skip_drives),
             excludes: self.settings.index_excludes.clone(),
-            cache: crate::index::default_cache_path(),
+            cache: crate::engine::index::default_cache_path(),
         };
         // Ek pencereler ve ölçüm kipi yalnızca önbelleği yükler; tazelemeyi ana örnek yapar.
         let rescan = !std::env::args().any(|a| a == "--new-window") && std::env::var("RUSTFARE_BENCH_LOG").is_err();
         let ctx = self.ctx.clone();
-        crate::index::configure(cfg, Arc::new(move || ctx.request_repaint_after(Duration::from_millis(200))), rescan);
+        crate::engine::index::configure(cfg, Arc::new(move || ctx.request_repaint_after(Duration::from_millis(200))), rescan);
     }
 
     pub fn clear_search(&mut self, i: usize) {
@@ -3043,7 +3043,7 @@ impl eframe::App for App {
         // Dizin değişiklikleri yalnızca görünür bir tüm bilgisayar araması ya da Arama ayarları
         // açıkken arayüzü yeniden çizdirsin.
         let interest = self.tabs.iter().any(|t| t.search.as_ref().is_some_and(|h| h.global)) || (self.settings_open && self.settings_tab == 4);
-        crate::index::set_ui_interest(interest);
+        crate::engine::index::set_ui_interest(interest);
         self.perf_log(ctx);
         self.handle_open_requests();
 

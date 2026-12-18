@@ -6,7 +6,7 @@ use std::sync::Arc;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Galley, Rect, RichText, Sense, Vec2};
 
 use crate::app::{Action, App, DragPaths, Loc, ViewMode, COLS, COL_NAMES};
-use crate::fsops::{self, Entry, SortKey};
+use crate::engine::fsops::{self, Entry, SortKey};
 use crate::icons::IconKey;
 use crate::ui::{drop_mode, g};
 use crate::win;

@@ -122,7 +122,7 @@ fn update_for(app_id: Option<&str>, pinned: &[PathBuf], frequent: &[PathBuf], en
                 }
             }
         }
-        let is_removed = |p: &Path| removed_paths.iter().any(|r| crate::fsops::same_path(r, p));
+        let is_removed = |p: &Path| removed_paths.iter().any(|r| crate::engine::fsops::same_path(r, p));
         let mut categories_ok = true;
         if enabled {
             let cap = (slots as usize).max(10);

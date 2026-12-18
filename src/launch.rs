@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Storage::EnhancedStorage::{PKEY_DateCreated, PKEY_DateModified, PKEY_ItemNameDisplay, PKEY_ItemTypeText, PKEY_Size};
 
-use crate::fsops::SortKey;
+use crate::engine::fsops::SortKey;
 
 const IMAGE: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff", "ico", "webp", "heic", "heif", "avif", "jxr", "wdp",
@@ -52,7 +52,7 @@ pub fn open_files(files: Vec<PathBuf>, sort: SortKey, ascending: bool) {
     let mut groups: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     for f in files {
         let parent = f.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        match groups.iter_mut().find(|(p, _)| crate::fsops::same_path(p, &parent)) {
+        match groups.iter_mut().find(|(p, _)| crate::engine::fsops::same_path(p, &parent)) {
             Some((_, v)) => v.push(f),
             None => groups.push((parent, vec![f])),
         }

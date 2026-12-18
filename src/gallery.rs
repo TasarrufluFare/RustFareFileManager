@@ -11,7 +11,7 @@ use chrono::Datelike;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense};
 
 use crate::app::{Action, App, DragPaths, Loc};
-use crate::fsops::{self, Entry};
+use crate::engine::fsops::{self, Entry};
 use crate::icons::IconKey;
 use crate::win;
 

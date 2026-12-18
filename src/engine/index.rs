@@ -16,7 +16,7 @@
 //!   file: / folder:    → yalnızca dosyalar / klasörler
 //!   klasör\ad          → ters eğik çizgi içeren terim tam yolda aranır
 
-use crate::fsops::{self, Entry, SearchHandle};
+use crate::engine::fsops::{self, Entry, SearchHandle};
 use notify::Watcher;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -1231,3 +1231,6 @@ pub(crate) mod test_api {
         load_cache(file).map(|x| x.0.len())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,7 +6,7 @@
 //!   cargo run --release --example bench -- <testfiles\_bench> [tekrar]
 
 #[allow(dead_code)]
-#[path = "../src/fsops.rs"]
+#[path = "../src/engine/fsops.rs"]
 mod fsops;
 
 use std::fs;

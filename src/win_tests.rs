@@ -7,7 +7,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::{fsops, jobs, win};
+use crate::engine::{fsops, jobs};
+use crate::win;
 
 fn testfiles() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testfiles")
@@ -22,7 +23,7 @@ impl Sandbox {
         let _ = fsops::remove_any(&root);
         fs::create_dir_all(&root).unwrap();
         for n in ["test_1.txt", "test_2.pptx", "test_4.png"] {
-            crate::fsops::tests::copy_or_empty(n, &root.join(n));
+            crate::engine::fsops::tests::copy_or_empty(n, &root.join(n));
         }
         fs::create_dir_all(root.join("test_3")).unwrap();
         Sandbox(root)

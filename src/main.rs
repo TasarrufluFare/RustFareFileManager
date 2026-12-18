@@ -2,14 +2,10 @@
 
 mod app;
 mod cloud;
+mod engine;
 mod colors;
-mod fsops;
 mod gallery;
 mod icons;
-mod index;
-#[cfg(test)]
-mod index_tests;
-mod jobs;
 mod jumplist;
 mod launch;
 mod shellwatch;

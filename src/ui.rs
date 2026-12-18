@@ -9,7 +9,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
 
 use crate::app::{Action, App, Dialog, DialogKind, DragPaths, Loc, ViewMode, COL_NAMES};
 use crate::colors::Area;
-use crate::fsops::{self, Conflict, SortKey, TransferMode};
+use crate::engine::fsops::{self, Conflict, SortKey, TransferMode};
 use crate::icons::IconKey;
 use crate::win;
 
@@ -1151,7 +1151,7 @@ impl App {
                     ui.spinner();
                 }
                 if let Some(h) = tab.search.as_ref().filter(|h| h.global) {
-                    let st = crate::index::status();
+                    let st = crate::engine::index::status();
                     let total = h.total.load(AO::Relaxed) as usize;
                     if h.done.load(AO::Relaxed) && total > tab.items.len() && total > h.results.lock().unwrap().len() {
                         ui.label(format!("{} eşleşme — ilk {} gösteriliyor, aramayı daraltın", fsops::group_thousands(total as u64), fsops::group_thousands(tab.items.len() as u64)));
@@ -1538,7 +1538,7 @@ impl App {
                         if ui.button("Evet").clicked() {
                             let items: Vec<trash::TrashItem> = self.bin.iter().map(|b| b.item.clone()).collect();
                             self.jobs.spawn("Geri Dönüşüm Kutusu boşaltılıyor", move |_p| {
-                                let mut out = crate::jobs::JobOutput::new();
+                                let mut out = crate::engine::jobs::JobOutput::new();
                                 if let Err(e) = trash::os_limited::purge_all(items) {
                                     out.errors.push(format!("Boşaltılamadı: {e}"));
                                 }
@@ -1575,7 +1575,7 @@ impl App {
                         if ui.button("Evet").clicked() {
                             let items: Vec<trash::TrashItem> = ids.iter().filter_map(|x| self.bin.get(*x)).map(|b| b.item.clone()).collect();
                             self.jobs.spawn("Kalıcı olarak siliniyor", move |_p| {
-                                let mut out = crate::jobs::JobOutput::new();
+                                let mut out = crate::engine::jobs::JobOutput::new();
                                 if let Err(e) = trash::os_limited::purge_all(items) {
                                     out.errors.push(format!("Silinemedi: {e}"));
                                 }
@@ -1609,7 +1609,7 @@ impl App {
                         if (ui.button("Yeniden adlandır").clicked() || enter) && fsops::validate_name(text).is_ok() {
                             let (done, errs) = fsops::batch_rename(paths, text.trim());
                             if !done.is_empty() {
-                                self.undo.push(crate::jobs::UndoAction::Rename(done.clone()));
+                                self.undo.push(crate::engine::jobs::UndoAction::Rename(done.clone()));
                                 self.redo.clear();
                                 let i = self.active;
                                 self.tabs[i].pending_select = done.into_iter().map(|(_, n)| n).collect();
@@ -1638,7 +1638,7 @@ impl App {
                         if (ui.button("Oluştur").clicked() || enter) && fsops::validate_name(text).is_ok() {
                             match fsops::create_new(dir, text.trim(), false) {
                                 Ok(p) => {
-                                    self.undo.push(crate::jobs::UndoAction::Retrash(vec![p.clone()]));
+                                    self.undo.push(crate::engine::jobs::UndoAction::Retrash(vec![p.clone()]));
                                     self.redo.clear();
                                     let i = self.active;
                                     self.tabs[i].pending_select = vec![p];

@@ -71,10 +71,10 @@
 - Create: `src/engine/mod.rs` with `pub mod fsops; pub mod index; pub mod jobs;` and a 3-line `//!` doc
 - Modify: `src/main.rs` (`mod engine;` replaces the three `mod` lines); every `src/**/*.rs`: `crate::fsops\b` → `crate::engine::fsops`, same for `index`, `jobs`; in the moved index tests `crate::index` → `super`
 
-- [ ] `git mv` each file (keeps history).
-- [ ] Rewrite paths with `sed -i -E 's/crate::(fsops|index|jobs)\b/crate::engine::\1/g' $(git ls-files 'src/*.rs')`.
-- [ ] Verify: `cargo build` OK, `cargo test` counts = baseline.
-- [ ] Commit: `refactor: move fsops, index, jobs into src/engine`
+- [x] `git mv` each file (keeps history).
+- [x] Rewrite paths with `sed -i -E 's/crate::(fsops|index|jobs)\b/crate::engine::\1/g' $(git ls-files 'src/*.rs')`.
+- [x] Verify: `cargo build` OK, `cargo test` counts = baseline.
+- [x] Commit: `refactor: move fsops, index, jobs into src/engine`
 
 ### Task 4: `src/platform/`
 

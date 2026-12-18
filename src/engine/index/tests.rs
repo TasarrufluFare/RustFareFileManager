@@ -1,7 +1,7 @@
 //! Tüm bilgisayar dizini testleri. Yalnızca testfiles altındaki geçici bir klasörde
 //! ve bellekteki yapay verilerle çalışır; bilgisayardaki gerçek dosyalara dokunmaz.
 
-use crate::index::{glob, test_api};
+use crate::engine::index::{glob, test_api};
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;

@@ -264,7 +264,7 @@ unsafe extern "system" fn on_timer(_h: HWND, _m: u32, _id: usize, _t: u32) {
                         keep.push((hwnd, first, Some(ready_at)));
                         continue;
                     }
-                    let test_ok = cfg().test_root.as_ref().is_none_or(|r| crate::fsops::same_path(&dir, r) || dir.starts_with(r));
+                    let test_ok = cfg().test_root.as_ref().is_none_or(|r| crate::engine::fsops::same_path(&dir, r) || dir.starts_with(r));
                     if !test_ok {
                         release(hwnd);
                         continue;

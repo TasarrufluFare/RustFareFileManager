@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use eframe::egui;
 
-use crate::fsops::Entry;
+use crate::engine::fsops::Entry;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum IconKey {

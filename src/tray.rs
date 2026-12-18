@@ -55,7 +55,7 @@ pub fn autostart_exe() -> Option<PathBuf> {
 }
 
 pub fn autostart_enabled_for(exe: &Path) -> bool {
-    autostart_exe().is_some_and(|p| crate::fsops::same_path(&p, exe))
+    autostart_exe().is_some_and(|p| crate::engine::fsops::same_path(&p, exe))
 }
 
 /// Oturum açılışında `exe --background` ile başlatmayı açar/kapatır.

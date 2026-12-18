@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, FontId, Pos2, Stroke};
 
-use crate::fsops::{self, Entry};
+use crate::engine::fsops::{self, Entry};
 use crate::win::{self, CloudState};
 
 struct Queue {

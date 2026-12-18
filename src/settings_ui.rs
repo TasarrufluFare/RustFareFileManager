@@ -321,35 +321,35 @@ impl App {
         if !self.settings.index_enabled {
             return;
         }
-        let st = crate::index::status();
+        let st = crate::engine::index::status();
         ui.add_space(4.0);
         egui::Grid::new("idx_status").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
             ui.label("Durum");
             if st.scanning {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(format!("Taranıyor… {} öğe", crate::fsops::group_thousands(st.count)));
+                    ui.label(format!("Taranıyor… {} öğe", crate::engine::fsops::group_thousands(st.count)));
                 });
             } else {
-                ui.label(format!("Hazır — {} öğe", crate::fsops::group_thousands(st.count)));
+                ui.label(format!("Hazır — {} öğe", crate::engine::fsops::group_thousands(st.count)));
             }
             ui.end_row();
             ui.label("Son tarama");
             let t = match st.built {
-                Some(b) => format!("{} ({:.1} sn sürdü)", crate::fsops::format_time(Some(b)), st.build_ms as f64 / 1000.0),
+                Some(b) => format!("{} ({:.1} sn sürdü)", crate::engine::fsops::format_time(Some(b)), st.build_ms as f64 / 1000.0),
                 None => "—".into(),
             };
             ui.label(t);
             ui.end_row();
             ui.label("Canlı değişiklikler");
-            ui.label(format!("{} (bir sonraki taramada dizine katılır)", crate::fsops::group_thousands(st.live_changes as u64)));
+            ui.label(format!("{} (bir sonraki taramada dizine katılır)", crate::engine::fsops::group_thousands(st.live_changes as u64)));
             ui.end_row();
         });
         if let Some(e) = &st.error {
             ui.colored_label(Color32::from_rgb(196, 43, 28), e);
         }
         if ui.add_enabled(!st.scanning, egui::Button::new("Dizini şimdi yeniden oluştur")).clicked() {
-            crate::index::rebuild();
+            crate::engine::index::rebuild();
         }
 
         Self::section(ui, "Dizine alınan sürücüler");
@@ -394,7 +394,7 @@ impl App {
         }
         if ui.button("Klasör ekle…").clicked() {
             if let Some(p) = crate::win::pick_folder("Dizinden hariç tutulacak klasörü seçin") {
-                if !self.settings.index_excludes.iter().any(|x| crate::fsops::same_path(x, &p)) {
+                if !self.settings.index_excludes.iter().any(|x| crate::engine::fsops::same_path(x, &p)) {
                     self.settings.index_excludes.push(p);
                     changed = true;
                 }
@@ -553,7 +553,7 @@ impl App {
             }
         }
         if let (Some(reg), Some(exe)) = (&registered, &exe) {
-            if !crate::fsops::same_path(reg, exe) {
+            if !crate::engine::fsops::same_path(reg, exe) {
                 ui.horizontal(|ui| {
                     ui.colored_label(Color32::from_rgb(202, 80, 16), format!("Kayıtlı yol farklı: {}", reg.display()));
                     if ui.small_button("Bu kopyayı kullan").clicked() {

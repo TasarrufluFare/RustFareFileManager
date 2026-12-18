@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use crate::fsops::{self, Conflict, Progress, TransferMode};
+use crate::engine::fsops::{self, Conflict, Progress, TransferMode};
 
 /// Geri alınabilir bir işlem. Her varyant "nasıl geri alınacağını" tanımlar.
 #[derive(Clone, Debug)]
