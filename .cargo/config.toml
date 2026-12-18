@@ -1,0 +1,4 @@
+# C çalışma zamanını (vcruntime) exe'ye gömer: hedef bilgisayarda
+# "Visual C++ Redistributable" kurulu olmasa da uygulama çalışır.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,70 @@
+[package]
+name = "rustfare"
+version = "0.1.0"
+edition = "2021"
+description = "Gezgin Fare - Windows için Rust ile yazılmış dosya gezgini"
+build = "build.rs"
+
+[[bin]]
+name = "rustfare"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.32", features = ["persistence"] }
+serde = { version = "1", features = ["derive"] }
+chrono = "0.4"
+trash = "5.4"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+walkdir = "2.5"
+dirs = "5"
+imagesize = "0.13"
+raw-window-handle = "0.6"
+notify = { version = "8", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_NetworkManagement_WNet",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_Storage_FileSystem",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_SystemServices",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[workspace]
+members = [".", "installer"]
+# Düz "cargo build/test" yalnızca uygulamayı derler; kurulum programı
+# build_setup.ps1 ile (içine gömülecek uygulama hazırlandıktan sonra) derlenir.
+default-members = ["."]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

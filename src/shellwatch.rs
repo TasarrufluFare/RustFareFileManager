@@ -1,0 +1,428 @@
+//! Kabuk izleyici: Windows genelindeki pencere olaylarını dinler (enjeksiyon yok; yalnızca
+//! `SetWinEventHook` ile süreç dışı olaylar).
+//!
+//! 1. **Gezgin pencerelerini yakalama:** Gezgin Fare varsayılan dosya yöneticisiyken başka
+//!    uygulamaların doğrudan açtığı Dosya Gezgini pencereleri ("Klasörde göster",
+//!    "Reveal in File Explorer" vb. `SHOpenFolderAndSelectItems` kullanır ve varsayılan
+//!    dosya yöneticisi ayarını atlar) gizlenir; aynı klasör, seçili dosyalarla birlikte
+//!    Gezgin Fare'de açılır. Denetim Masası gibi dosya sistemi olmayan konumlara dokunulmaz.
+//! 2. **Dosya iletişim kutusu hızlı geçiş:** Herhangi bir programın Aç/Kaydet penceresi
+//!    öndeyken Ctrl+G, pencereyi Gezgin Fare'deki etkin klasöre götürür; istenirse
+//!    pencere açılınca bunu kendiliğinden yapar. (İletişim kutusunun kendisini başka bir
+//!    uygulamayla değiştirmek her programa kod enjekte etmeyi gerektirir; yapılmaz.)
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Variant::{VARIANT, VT_I4};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT};
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::win::wide;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Config {
+    /// Başka uygulamaların açtığı Gezgin pencerelerini Gezgin Fare'de aç.
+    pub capture_explorer: bool,
+    /// Dosya iletişim kutularında Ctrl+G ile Gezgin Fare'deki klasöre git.
+    pub dialog_hotkey: bool,
+    /// İletişim kutusu açılınca kendiliğinden Gezgin Fare'deki klasöre git.
+    pub dialog_auto: bool,
+    /// Test kipi: yalnızca bu klasörün altındaki Gezgin pencerelerini yakala.
+    pub test_root: Option<PathBuf>,
+}
+
+/// Gezgin penceresinden alınan, Gezgin Fare'de açılacak konum.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Capture {
+    Folder { dir: PathBuf, select: Vec<PathBuf> },
+    ThisPc,
+    Home,
+}
+
+static CFG: Mutex<Option<Config>> = Mutex::new(None);
+static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
+static CAPTURES: Mutex<Vec<Capture>> = Mutex::new(Vec::new());
+static WAKER: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Gezgin Fare'nin etkin sekmesindeki klasör (iletişim kutusu geçişi için).
+pub fn set_current_folder(p: Option<&Path>) {
+    let mut c = CURRENT.lock().unwrap();
+    if c.as_deref() != p {
+        *c = p.map(|p| p.to_path_buf());
+    }
+}
+
+pub fn take_captures() -> Vec<Capture> {
+    std::mem::take(&mut *CAPTURES.lock().unwrap())
+}
+
+fn cfg() -> Config {
+    CFG.lock().unwrap().clone().unwrap_or_default()
+}
+
+/// Ayarları uygular; gerekiyorsa izleyici iş parçacığını başlatır. Birden çok Gezgin Fare
+/// süreci varsa yalnızca biri izler (adlandırılmış mutex).
+pub fn configure(c: Config, waker: impl Fn() + Send + 'static) {
+    let any = c.capture_explorer || c.dialog_hotkey || c.dialog_auto;
+    *CFG.lock().unwrap() = Some(c);
+    *WAKER.lock().unwrap() = Some(Box::new(waker));
+    if !any || STARTED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    unsafe {
+        let name = wide("Local\\GezginFare.ShellWatch");
+        let m = windows::Win32::System::Threading::CreateMutexW(None, true, PCWSTR(name.as_ptr()));
+        if m.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
+            return; // başka bir Gezgin Fare penceresi zaten izliyor
+        }
+        // Mutex süreç boyunca tutulur (kapatılmaz).
+    }
+    STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = std::thread::Builder::new().name("shell-watch".into()).spawn(|| unsafe { run() });
+}
+
+fn wake() {
+    if let Some(w) = WAKER.lock().unwrap().as_ref() {
+        w();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// İzleyici iş parçacığı
+
+const HOTKEY_ID: i32 = 0x4746;
+const TIMER_MS: u32 = 60;
+
+struct State {
+    /// Gizlenmiş ve konumu beklenen Gezgin pencereleri: (pencere, ilk görülme, klasör hazır olduğu an)
+    pending: Vec<(HWND, Instant, Option<Instant>)>,
+    /// Hızlı geçiş kısayolunun kayıtlı olduğu iletişim kutusu
+    hotkey_dlg: Option<HWND>,
+    /// Kendiliğinden geçiş yapılmış iletişim kutuları
+    auto_done: HashSet<isize>,
+    /// Kendiliğinden geçiş için bekleyen iletişim kutusu (pencere, zaman)
+    auto_due: Option<(HWND, Instant)>,
+    /// Geçişten sonra dosya adı kutusuna geri yazılacak metin
+    restore: Option<(HWND, String, Instant)>,
+    /// Gezgin'de bırakılmasına karar verilen pencereler (Denetim Masası, test kökü dışı…).
+    /// Yeniden gösterilince gelen "gösterildi" olayı onları tekrar yakalamasın.
+    released: HashSet<isize>,
+}
+
+thread_local! {
+    static STATE: std::cell::RefCell<State> = std::cell::RefCell::new(State {
+        pending: Vec::new(),
+        hotkey_dlg: None,
+        auto_done: HashSet::new(),
+        auto_due: None,
+        restore: None,
+        released: HashSet::new(),
+    });
+}
+
+unsafe fn run() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let _h1: HWINEVENTHOOK = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, flags);
+        let _h2: HWINEVENTHOOK = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_event), 0, 0, flags);
+        let _ = SetTimer(None, 0, TIMER_MS, Some(on_timer));
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
+                let dlg = STATE.with(|s| s.borrow().hotkey_dlg);
+                if let (Some(dlg), Some(dir)) = (dlg, CURRENT.lock().unwrap().clone()) {
+                    dialog_goto(dlg, &dir);
+                }
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND, id_object: i32, _id_child: i32, _thread: u32, _time: u32) {
+    if hwnd.0.is_null() || id_object != 0 /* OBJID_WINDOW */ {
+        return;
+    }
+    let c = cfg();
+    let class = class_of(hwnd);
+    unsafe {
+        if event == EVENT_OBJECT_SHOW && class == "CabinetWClass" && GetParent(hwnd).map_or(true, |p| p.0.is_null()) {
+            let known = STATE.with(|s| {
+                let s = s.borrow();
+                s.released.contains(&(hwnd.0 as isize)) || s.pending.iter().any(|p| p.0 == hwnd)
+            });
+            if c.capture_explorer && !known {
+                // Yanıp sönmesin diye hemen gizle; konum okununca ya kapatılır ya geri gösterilir.
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                STATE.with(|s| s.borrow_mut().pending.push((hwnd, Instant::now(), None)));
+            }
+        } else if event == EVENT_SYSTEM_FOREGROUND {
+            on_foreground(hwnd, &class, &c);
+        }
+    }
+}
+
+unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
+    let is_dialog = class == "#32770" && unsafe { find_filename_edit(hwnd).is_some() };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        // Kısayol yalnızca bir dosya iletişim kutusu öndeyken kayıtlıdır.
+        if s.hotkey_dlg.is_some() && s.hotkey_dlg != Some(hwnd) {
+            unsafe {
+                let _ = UnregisterHotKey(None, HOTKEY_ID);
+            }
+            s.hotkey_dlg = None;
+        }
+        if is_dialog {
+            if c.dialog_hotkey && s.hotkey_dlg.is_none() && unsafe { RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_NOREPEAT, 'G' as u32) }.is_ok() {
+                s.hotkey_dlg = Some(hwnd);
+            }
+            if c.dialog_auto && !s.auto_done.contains(&(hwnd.0 as isize)) {
+                s.auto_done.insert(hwnd.0 as isize);
+                // İletişim kutusu ilk klasörünü yükledikten sonra geç.
+                s.auto_due = Some((hwnd, Instant::now() + Duration::from_millis(350)));
+            }
+        }
+    });
+}
+
+/// Pencereyi Gezgin'de bırak: bir daha yakalanmasın diye işaretle ve geri göster.
+unsafe fn release(hwnd: HWND) {
+    STATE.with(|s| s.borrow_mut().released.insert(hwnd.0 as isize));
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
+}
+
+unsafe extern "system" fn on_timer(_h: HWND, _m: u32, _id: usize, _t: u32) {
+    unsafe {
+        // Kapanmış pencereleri bırakılanlar listesinden düşür.
+        STATE.with(|s| s.borrow_mut().released.retain(|h| IsWindow(Some(HWND(*h as *mut _))).as_bool()));
+        // Kendiliğinden iletişim kutusu geçişi
+        let due = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            match s.auto_due {
+                Some((h, t)) if Instant::now() >= t => {
+                    s.auto_due = None;
+                    Some(h)
+                }
+                _ => None,
+            }
+        });
+        if let Some(dlg) = due {
+            if IsWindow(Some(dlg)).as_bool() {
+                if let Some(dir) = CURRENT.lock().unwrap().clone() {
+                    dialog_goto(dlg, &dir);
+                }
+            }
+        }
+        // Dosya adı kutusunu eski haline getir
+        let rest = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            match &s.restore {
+                Some((_, _, t)) if Instant::now() >= *t => s.restore.take(),
+                _ => None,
+            }
+        });
+        if let Some((edit, text, _)) = rest {
+            if IsWindow(Some(edit)).as_bool() {
+                let w = wide(&text);
+                SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(w.as_ptr() as isize)));
+            }
+        }
+        // Gizlenmiş Gezgin pencereleri
+        let pending = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pending));
+        let mut keep = Vec::new();
+        for (hwnd, first, ready) in pending {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                continue;
+            }
+            let age = first.elapsed();
+            match read_location(hwnd) {
+                Some(Loc2::Fs(dir)) => {
+                    // Seçim klasör yüklendikten biraz sonra uygulanır: kısa bir süre daha bekle.
+                    let ready_at = ready.unwrap_or_else(Instant::now);
+                    if ready_at.elapsed() < Duration::from_millis(250) && age < Duration::from_secs(3) {
+                        keep.push((hwnd, first, Some(ready_at)));
+                        continue;
+                    }
+                    let test_ok = cfg().test_root.as_ref().is_none_or(|r| crate::fsops::same_path(&dir, r) || dir.starts_with(r));
+                    if !test_ok {
+                        release(hwnd);
+                        continue;
+                    }
+                    let select = read_selection(hwnd);
+                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    CAPTURES.lock().unwrap().push(Capture::Folder { dir, select });
+                    // Arka planda (gizli) çalışıyorsa pencereyi göster: çizim döngüsü yeniden başlasın.
+                    crate::tray::show_main();
+                    wake();
+                }
+                Some(Loc2::ThisPc) | Some(Loc2::Home) if cfg().test_root.is_none() => {
+                    let cap = if matches!(read_location(hwnd), Some(Loc2::ThisPc)) { Capture::ThisPc } else { Capture::Home };
+                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    CAPTURES.lock().unwrap().push(cap);
+                    // Arka planda (gizli) çalışıyorsa pencereyi göster: çizim döngüsü yeniden başlasın.
+                    crate::tray::show_main();
+                    wake();
+                }
+                Some(_) => {
+                    // Denetim Masası, Ağ, Geri Dönüşüm Kutusu…: Gezgin'de kalsın.
+                    release(hwnd);
+                }
+                None if age < Duration::from_secs(3) => keep.push((hwnd, first, ready)),
+                None => {
+                    release(hwnd);
+                }
+            }
+        }
+        if !keep.is_empty() {
+            STATE.with(|s| s.borrow_mut().pending.extend(keep));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gezgin penceresinin konumu ve seçimi
+
+enum Loc2 {
+    Fs(PathBuf),
+    ThisPc,
+    Home,
+    Other,
+}
+
+fn variant_i4(i: i32) -> VARIANT {
+    let mut v = VARIANT::default();
+    unsafe {
+        let inner = &mut *v.Anonymous.Anonymous;
+        inner.vt = VT_I4;
+        inner.Anonymous.lVal = i;
+    }
+    v
+}
+
+/// Pencereye ait Gezgin klasör görünümü.
+unsafe fn shell_view_of(hwnd: HWND) -> Option<IShellView> {
+    unsafe {
+        let sw: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        for i in 0..sw.Count().ok()? {
+            let Ok(disp) = sw.Item(&variant_i4(i)) else { continue };
+            let Ok(wb) = disp.cast::<IWebBrowser2>() else { continue };
+            if wb.HWND().ok().map(|h| h.0) != Some(hwnd.0 as isize) {
+                continue;
+            }
+            let sp: IServiceProvider = wb.cast().ok()?;
+            let sb: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser).ok()?;
+            return sb.QueryActiveShellView().ok();
+        }
+        None
+    }
+}
+
+unsafe fn read_location(hwnd: HWND) -> Option<Loc2> {
+    unsafe {
+        let sv = shell_view_of(hwnd)?;
+        let fv: IFolderView2 = sv.cast().ok()?;
+        let item: IShellItem = fv.GetFolder().ok()?;
+        if let Ok(p) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const _));
+            if !s.is_empty() {
+                return Some(Loc2::Fs(PathBuf::from(s)));
+            }
+        }
+        let p = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok()?;
+        let s = p.to_string().unwrap_or_default().to_ascii_lowercase();
+        CoTaskMemFree(Some(p.0 as *const _));
+        Some(if s == "::{20d04fe0-3aea-1069-a2d8-08002b30309d}" {
+            Loc2::ThisPc
+        } else if s == "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" || s == "::{679f85cb-0220-4080-b29b-5540cc05aab6}" {
+            Loc2::Home
+        } else {
+            Loc2::Other
+        })
+    }
+}
+
+unsafe fn read_selection(hwnd: HWND) -> Vec<PathBuf> {
+    unsafe {
+        let Some(sv) = shell_view_of(hwnd) else { return Vec::new() };
+        let Ok(arr) = sv.GetItemObject::<IShellItemArray>(SVGIO_SELECTION) else { return Vec::new() };
+        let mut out = Vec::new();
+        for i in 0..arr.GetCount().unwrap_or(0) {
+            if let Ok(it) = arr.GetItemAt(i) {
+                if let Ok(p) = it.GetDisplayName(SIGDN_FILESYSPATH) {
+                    out.push(PathBuf::from(p.to_string().unwrap_or_default()));
+                    CoTaskMemFree(Some(p.0 as *const _));
+                }
+            }
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dosya iletişim kutusu
+
+/// Aç/Kaydet iletişim kutusunun dosya adı kutusu (Vista sonrası: cmb13 = 0x47C içindeki Edit;
+/// eski stil: edt1 = 0x480).
+unsafe fn find_filename_edit(dlg: HWND) -> Option<HWND> {
+    unsafe {
+        // Modern iletişim kutusu dosya görünümünü DirectUIHWND içinde barındırır.
+        let combo = GetDlgItem(Some(dlg), 0x47C).ok().filter(|h| !h.0.is_null());
+        if let Some(c) = combo {
+            let mut h = FindWindowExW(Some(c), None, PCWSTR::null(), PCWSTR::null()).ok();
+            // ComboBoxEx32 → ComboBox → Edit
+            for _ in 0..3 {
+                let Some(cur) = h.filter(|x| !x.0.is_null()) else { break };
+                if class_of(cur) == "Edit" {
+                    return Some(cur);
+                }
+                h = FindWindowExW(Some(cur), None, PCWSTR::null(), PCWSTR::null()).ok();
+            }
+        }
+        GetDlgItem(Some(dlg), 0x480).ok().filter(|h| !h.0.is_null() && class_of(*h) == "Edit")
+    }
+}
+
+fn get_text(h: HWND) -> String {
+    let mut buf = vec![0u16; 4096];
+    let n = unsafe { SendMessageW(h, WM_GETTEXT, Some(WPARAM(buf.len())), Some(LPARAM(buf.as_mut_ptr() as isize))) };
+    buf.truncate(n.0.max(0) as usize);
+    String::from_utf16_lossy(&buf)
+}
+
+/// İletişim kutusunu `dir` klasörüne götürür: klasör yolunu dosya adı kutusuna yazıp
+/// "Aç/Kaydet"e basar (kutu klasöre geçer), sonra eski dosya adını geri yazar.
+pub(crate) unsafe fn dialog_goto(dlg: HWND, dir: &Path) {
+    unsafe {
+        let Some(edit) = find_filename_edit(dlg) else { return };
+        if !dir.is_dir() {
+            return;
+        }
+        let old = get_text(edit);
+        let w = wide(dir.as_os_str());
+        SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(w.as_ptr() as isize)));
+        let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(1 /* IDOK */), LPARAM(0));
+        STATE.with(|s| s.borrow_mut().restore = Some((edit, old, Instant::now() + Duration::from_millis(250))));
+    }
+}

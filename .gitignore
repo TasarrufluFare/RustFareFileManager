@@ -1,0 +1,28 @@
+# Derleme çıktıları
+/target/
+/target-alt/
+/installer/target/
+
+# Kurulum paketi: build_setup.ps1 üretir
+/dist/
+/installer/payload/
+
+# Testlerin ve elle denemelerin testfiles altında oluşturduğu geçici klasörler
+# (testfiles\test_* örnek dosyaları izlenir, testler onları kullanır)
+/testfiles/_rf_*/
+
+# Yerel dizin önbelleği ve günlükler
+index.bin
+*.tmp
+*.log
+
+# Editör ve sistem dosyaları
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Claude Code yerel ayarları
+.claude/settings.local.json
