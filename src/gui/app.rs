@@ -151,6 +151,14 @@ pub struct Settings {
     pub search_replace: bool,
     /// Arama penceresi ekranın üst ortasında açılsın (false: görev çubuğunun üstünde).
     pub search_popup_top: bool,
+    /// Arama penceresinde sabitlenmiş uygulama/dosya/klasörler (uygulamalar `shell:AppsFolder\…`).
+    pub search_pins: Vec<PathBuf>,
+    /// Arama penceresinde vurgu renginde neon parıltı.
+    pub search_neon: bool,
+    /// Neon parıltının yoğunluğu (0–1).
+    pub search_neon_strength: f32,
+    /// Arama penceresindeki öğelerin köşe yarıçapı (piksel).
+    pub search_corner_radius: u8,
     /// Aç/Kaydet pencereleri açılınca dosyayı Gezgin Fare'de seç (seçim kipi).
     pub dialog_pick: bool,
     /// `search_replace` açılmadan önceki görev çubuğu arama görünümü (kapatınca geri yüklenir).
@@ -321,6 +329,10 @@ impl Default for Settings {
             dialog_auto: false,
             search_replace: false,
             search_popup_top: false,
+            search_pins: Vec::new(),
+            search_neon: true,
+            search_neon_strength: 0.6,
+            search_corner_radius: 12,
             dialog_pick: false,
             taskbar_search_prev: None,
             window_rect: None,
@@ -739,7 +751,7 @@ pub struct App {
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
     /// Açık Gezgin Fare arama penceresi (Windows araması yerine; ADR 0004).
-    pub search_popup: Option<crate::gui::search_popup::SearchPopup>,
+    pub search_popup: crate::gui::search_popup::SearchPopup,
     /// İletişim kutusu seçim kipi: (Aç/Kaydet penceresi, seçimden önce tepsideydi mi). ADR 0004.
     pub pick: Option<(isize, bool)>,
     pub hwnd_set: bool,
@@ -842,7 +854,7 @@ impl App {
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
-            search_popup: None,
+            search_popup: Default::default(),
             pick: None,
             hwnd_set: false,
             last_title: String::new(),
@@ -1173,7 +1185,7 @@ impl App {
     /// Son kullanılanları arka planda yükler. Gezgin gibi yalnızca gerçek dosya/klasörleri
     /// gösterir: hedefi çözülemeyen uygulama/protokol kısayolları (ms-photos:, ms-settings:…)
     /// ve artık var olmayan yerel dosyalar listeye alınmaz.
-    fn load_recent(&mut self) {
+    pub(crate) fn load_recent(&mut self) {
         let Some(dir) = win::recent_folder() else { return };
         let targets = self.recent_targets.clone();
         let out = self.recent_pending.clone();
@@ -3416,5 +3428,6 @@ fn style_visuals(ctx: &egui::Context) {
         }
     });
 }
+
 
 

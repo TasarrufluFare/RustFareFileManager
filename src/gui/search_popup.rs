@@ -1,13 +1,20 @@
-//! Gezgin Fare arama penceresi (ADR 0004): Windows araması (Win+S, görev çubuğu) yerine açılan,
-//! Everything benzeri küçük pencere. Ana pencereyle aynı egui bağlamını paylaşır; tema
-//! (`apply_style`) kendiliğinden uygulanır, zemin `Area::Popup` rengindedir.
+//! Gezgin Fare arama penceresi (ADR 0004, 0005): Windows araması (Win+S, görev çubuğu) yerine açılan
+//! pencere. Ana pencereyle aynı egui bağlamını paylaşır; tema kendiliğinden uygulanır, arka plan efekti
+//! (Akrilik/Mika) ve panel saydamlığı ana pencereden alınır.
 //!
-//! Kısayollar: ↑/↓ seç, Enter aç, Ctrl+Enter ana pencerede konumunu göster, Esc ya da odak
-//! kaybı kapat. Sonuçlar tüm bilgisayar dizininden (`engine::index`) gelir.
+//! - Arama kutusu boşken: Sabitlenenler, Uygulamalar (`shell:AppsFolder`), Son kullanılanlar.
+//! - Yazınca: önce eşleşen uygulamalar, sonra tüm bilgisayar dizininden (`engine::index`) dosyalar.
+//! - Kısayollar: ↑/↓ seç, Enter aç, Ctrl+Enter ana pencerede konumunu göster, Esc / odak kaybı kapat.
+//!   Sağ tık: Sabitle / Sabitlemeyi kaldır.
+//! - Neon parıltı ve köşe yarıçapı Ayarlar'dan (`search_neon*`, `search_corner_radius`).
 
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Mutex, OnceLock};
 
-use eframe::egui::{self, pos2, vec2, Key, Pos2, Vec2, ViewportBuilder, ViewportId};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Key, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, ViewportBuilder, ViewportId};
 
 use crate::engine::fsops::SearchHandle;
 use crate::engine::index;
@@ -18,19 +25,136 @@ use crate::platform::win;
 /// Pencere başlığı: görev çubuğunda görünmez, yalnızca pencereyi bulmak için kullanılır.
 const TITLE: &str = "Gezgin Fare Arama";
 /// Pencere boyutu (nokta).
-pub const SIZE: Vec2 = vec2(640.0, 440.0);
+pub const SIZE: Vec2 = vec2(760.0, 560.0);
+/// Satır yüksekliği ve satırdaki simge boyutu (nokta).
+const ROW_H: f32 = 34.0;
+const ICON: f32 = 20.0;
+/// Yazarken gösterilen en fazla uygulama sayısı.
+const APP_MATCHES: usize = 6;
+/// Boş durumda gösterilen son kullanılan öğe sayısı.
+const RECENT_COUNT: usize = 15;
 
-/// Açık arama penceresinin durumu (`App::search_popup`).
+/// Listedeki bir öğe: uygulama, klasör ya da dosya.
+#[derive(Clone, Debug, PartialEq)]
+struct Item {
+    name: String,
+    /// İkinci satır: dosyanın klasörü (uygulamada boş).
+    sub: String,
+    /// Açılacak hedef: dosya yolu ya da `shell:AppsFolder\<kimlik>`.
+    target: PathBuf,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    App,
+    Dir,
+    File,
+}
+
+impl Item {
+    /// Dosya sistemi yolu için öğe (klasör/dosya ayrımı diskten).
+    fn from_path(p: &Path) -> Self {
+        let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+        let sub = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+        Item { name, sub, target: p.to_path_buf(), kind: if p.is_dir() { Kind::Dir } else { Kind::File } }
+    }
+}
+
+/// `shell:AppsFolder\<kimlik>` mi (uygulama hedefi)?
+fn is_app(p: &Path) -> bool {
+    p.to_string_lossy().starts_with("shell:AppsFolder\\")
+}
+
+/// Ad içinde büyük/küçük harf duyarsız arama. Türkçe İ/ı/I/i aynı sayılır: `"İ".to_lowercase()`
+/// "i" + birleşik nokta (U+0307) verir; nokta atılır, ı da i'ye katlanır.
+fn matches(name: &str, q: &str) -> bool {
+    let fold = |s: &str| s.to_lowercase().replace('\u{307}', "").replace('ı', "i");
+    fold(name).contains(&fold(q))
+}
+
+// ---------------------------------------------------------------------------
+// Uygulama listesi ve simge önbelleği: süreç boyunca bir kez yüklenir, arka planda.
+
+static APPS: Mutex<Option<Vec<Item>>> = Mutex::new(None);
+static APPS_LOADING: AtomicBool = AtomicBool::new(false);
+/// Önceden çarpılmış RGBA simgeler; `None` = istendi ama yok (henüz ya da hiç).
+static ICONS: Mutex<Option<HashMap<PathBuf, Option<(usize, usize, Vec<u8>)>>>> = Mutex::new(None);
+static ICON_TX: OnceLock<Mutex<Sender<PathBuf>>> = OnceLock::new();
+static ROOT: OnceLock<egui::Context> = OnceLock::new();
+
+/// Uygulama listesi (yüklenmediyse arka planda yüklemeyi başlatır ve boş döner).
+fn apps() -> Vec<Item> {
+    if let Some(v) = APPS.lock().unwrap().as_ref() {
+        return v.clone();
+    }
+    if !APPS_LOADING.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            let mut v: Vec<Item> = win::shell_children("shell:AppsFolder")
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| !c.name.is_empty())
+                .map(|c| Item { name: c.name, sub: String::new(), target: PathBuf::from(format!("shell:AppsFolder\\{}", c.parse)), kind: Kind::App })
+                .collect();
+            v.sort_by_key(|i| i.name.to_lowercase());
+            v.dedup_by(|a, b| a.target == b.target);
+            for i in &v {
+                request_icon(&i.target);
+            }
+            *APPS.lock().unwrap() = Some(v);
+            if let Some(c) = ROOT.get() {
+                c.request_repaint();
+            }
+        });
+    }
+    Vec::new()
+}
+
+/// Simgeyi (henüz istenmediyse) arka planda yükletir.
+fn request_icon(p: &Path) {
+    {
+        let mut g = ICONS.lock().unwrap();
+        let m = g.get_or_insert_with(HashMap::new);
+        if m.contains_key(p) {
+            return;
+        }
+        m.insert(p.to_path_buf(), None);
+    }
+    let tx = ICON_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<PathBuf>();
+        std::thread::spawn(move || {
+            win::com_init_sta();
+            for p in rx {
+                let img = win::shell_image(&p, 32, true);
+                ICONS.lock().unwrap().get_or_insert_with(HashMap::new).insert(p, img);
+                if let Some(c) = ROOT.get() {
+                    c.request_repaint();
+                }
+            }
+        });
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send(p.to_path_buf());
+}
+
+// ---------------------------------------------------------------------------
+// Pencere durumu
+
+/// Arama penceresinin durumu (`App::search_popup`). Pencere kapalıyken de yaşar: simge dokuları korunur.
+#[derive(Default)]
 pub struct SearchPopup {
+    open: bool,
     text: String,
     handle: Option<SearchHandle>,
     sel: usize,
     pos: Pos2,
     /// Pencere en az bir kez odak aldı mı (odak kaybında kapanmak için).
     focused_once: bool,
-    /// Çizilen kare sayısı. İlk karelerde odak bilgisi ana pencereden gelir ve güvenilmez;
-    /// bu karelerde pencere öne getirilir, odak kaybı sayılmaz.
+    /// Çizilen kare sayısı: ilk karelerde odak bilgisi ana pencereden gelir ve güvenilmez.
     frames: u32,
+    /// Arka plan efekti/köşe bu açılışta pencereye uygulandı mı.
+    styled: bool,
+    tex: HashMap<PathBuf, TextureHandle>,
 }
 
 /// Pencerenin sol üst köşesi (nokta). `work`: çalışma alanı [sol, üst, sağ, alt] nokta cinsinden;
@@ -41,30 +165,105 @@ pub fn popup_pos(work: [f32; 4], size: Vec2, top: bool) -> Pos2 {
     pos2(x.max(work[0]), y.max(work[1]))
 }
 
-/// Ne yapılacağı: pencere kapandıktan sonra `App` üzerinde uygulanır.
+/// Pencere kapandıktan sonra `App` üzerinde uygulanacak eylem.
 enum Action {
-    Open(PathBuf),
+    Open(Item),
     Reveal(PathBuf),
+    TogglePin(PathBuf),
     Close,
+}
+
+/// Bir karede çizim için gereken, ayarlardan türetilmiş görünüm.
+struct Look {
+    fill: Color32,
+    accent: Color32,
+    /// Neon yoğunluğu (0 = kapalı).
+    neon: f32,
+    radius: u8,
+}
+
+/// Bir karede gösterilecek listeler; seçim (`sel`) bunların sırayla birleşimi üzerinde gezer.
+struct Lists {
+    pins: Vec<Item>,
+    apps: Vec<Item>,
+    /// Boş durumda son kullanılanlar, yazınca dosya sonuçları.
+    rest: Vec<Item>,
+}
+
+impl Lists {
+    fn len(&self) -> usize {
+        self.pins.len() + self.apps.len() + self.rest.len()
+    }
+    fn get(&self, i: usize) -> Option<&Item> {
+        let (p, a) = (self.pins.len(), self.apps.len());
+        if i < p {
+            self.pins.get(i)
+        } else if i < p + a {
+            self.apps.get(i - p)
+        } else {
+            self.rest.get(i - p - a)
+        }
+    }
 }
 
 impl App {
     /// Arama penceresini `text` ile açar (Windows aramasına yazılmış metin; boş olabilir).
     pub fn open_search_popup(&mut self, text: String) {
+        let _ = ROOT.set(self.ctx.clone());
         let scale = self.ctx.native_pixels_per_point().unwrap_or(1.0);
         let w = win::work_area_at_cursor().map(|v| v as f32 / scale);
-        let mut p = SearchPopup { text, handle: None, sel: 0, pos: popup_pos(w, SIZE, self.settings.search_popup_top), focused_once: false, frames: 0 };
-        restart(&mut p, &self.ctx);
-        self.search_popup = Some(p);
+        let p = &mut self.search_popup;
+        p.open = true;
+        p.text = text;
+        p.pos = popup_pos(w, SIZE, self.settings.search_popup_top);
+        p.focused_once = false;
+        p.frames = 0;
+        p.styled = false;
+        restart(p, &self.ctx);
+        let _ = apps();
+        if self.recent.is_empty() {
+            self.load_recent();
+        }
         self.ctx.request_repaint();
+    }
+
+    /// Boş durumdaki ve arama sırasındaki listeler.
+    fn search_lists(&self) -> Lists {
+        let q = self.search_popup.text.trim();
+        let all_apps = apps();
+        if q.is_empty() {
+            let mut pins: Vec<Item> = self.settings.pinned.iter().chain(&self.settings.search_pins).map(|p| pin_item(p, &all_apps)).collect();
+            pins.dedup_by(|a, b| a.target == b.target);
+            let targets = self.recent_targets.lock().unwrap();
+            let rest = self.recent.iter().filter_map(|e| targets.get(&e.path)).take(RECENT_COUNT).map(|t| Item::from_path(t)).collect();
+            Lists { pins, apps: all_apps, rest }
+        } else {
+            let apps = all_apps.into_iter().filter(|a| matches(&a.name, q)).take(APP_MATCHES).collect();
+            let rest = self.search_popup.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| Item::from_path(&e.path)).collect()).unwrap_or_default();
+            Lists { pins: Vec::new(), apps, rest }
+        }
     }
 
     /// Açıksa arama penceresini çizer ve seçilen eylemi uygular (her karede çağrılır).
     pub fn show_search_popup(&mut self, ctx: &egui::Context) {
-        // Zemin tam opak: pencerenin arkasında bulanıklık yok, saydam zemin üstünde yazı okunmaz.
-        let fill = self.settings.area_fill(Area::Popup, self.theme_dark()).to_opaque();
+        if !self.search_popup.open {
+            return;
+        }
+        let backdrop = self.settings.effective_backdrop();
+        let base = self.settings.area_fill(Area::Popup, self.theme_dark());
+        // Arka plan efekti yoksa saydam zemin masaüstünü bulanıklaştırmadan gösterir: okunmaz, opak yap.
+        let fill = if backdrop.dwm_value() > 1 { base } else { base.to_opaque() };
+        let look = Look {
+            fill,
+            accent: self.accent_color(),
+            neon: if self.settings.search_neon { self.settings.search_neon_strength.clamp(0.0, 1.0) } else { 0.0 },
+            radius: self.settings.search_corner_radius,
+        };
+        let dark = self.theme_dark();
+        let lists = self.search_lists();
+        let pinned: HashSet<PathBuf> = self.settings.pinned.iter().chain(&self.settings.search_pins).cloned().collect();
         let root = self.ctx.clone();
-        let Some(p) = self.search_popup.as_mut() else { return };
+        let p = &mut self.search_popup;
         let builder = ViewportBuilder::default()
             .with_title(TITLE)
             .with_decorations(false)
@@ -73,30 +272,66 @@ impl App {
             .with_taskbar(false)
             .with_inner_size(SIZE)
             .with_position(p.pos)
-            // İlk kare çizilene kadar siyah görünmesin.
+            // İlk kare çizilene kadar siyah görünmesin; arka plan efekti de saydam yüzey ister.
             .with_transparent(true)
             .with_active(true);
         let mut action = None;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("rf-search-popup"), builder, |ctx, _| {
-            action = ui(p, ctx, &root, fill);
+            if !p.styled {
+                let h = win::find_own_window(TITLE);
+                if h != 0 {
+                    win::style_popup_window(h, backdrop.dwm_value(), dark);
+                    p.styled = true;
+                }
+            }
+            action = ui(p, ctx, &root, &look, &lists, &pinned);
         });
         let Some(action) = action else { return };
-        self.search_popup = None;
         match action {
-            Action::Close => {}
-            Action::Open(path) if path.is_dir() => {
-                self.new_tab(Loc::Dir(path));
-                crate::platform::tray::show_main();
+            Action::TogglePin(t) => {
+                // Gezgin Fare'nin klasör sabitlemesine dokunma; yalnızca aramadaki sabitlemeler.
+                if let Some(i) = self.settings.search_pins.iter().position(|x| *x == t) {
+                    self.settings.search_pins.remove(i);
+                } else if !self.settings.pinned.contains(&t) {
+                    self.settings.search_pins.push(t);
+                }
+                return;
             }
-            Action::Open(path) => self.open_entry(&path, false),
+            Action::Close => {}
+            Action::Open(item) => match item.kind {
+                Kind::App => {
+                    if let Err(e) = win::open(&item.target) {
+                        self.error(format!("Açılamadı: {e}"));
+                    }
+                }
+                Kind::Dir => {
+                    self.new_tab(Loc::Dir(item.target));
+                    crate::platform::tray::show_main();
+                }
+                Kind::File => self.open_entry(&item.target, false),
+            },
             Action::Reveal(path) => {
-                let Some(dir) = path.parent().map(|d| d.to_path_buf()) else { return };
-                self.new_tab(Loc::Dir(dir));
-                let a = self.active;
-                self.tabs[a].pending_select = vec![path];
-                crate::platform::tray::show_main();
+                if let Some(dir) = path.parent().map(|d| d.to_path_buf()) {
+                    self.new_tab(Loc::Dir(dir));
+                    let a = self.active;
+                    self.tabs[a].pending_select = vec![path];
+                    crate::platform::tray::show_main();
+                }
             }
         }
+        self.search_popup.open = false;
+        if let Some(h) = self.search_popup.handle.take() {
+            h.stop();
+        }
+    }
+}
+
+/// Sabitlenmiş hedefin öğesi (uygulamanın adı uygulama listesinden).
+fn pin_item(p: &Path, apps: &[Item]) -> Item {
+    if is_app(p) {
+        apps.iter().find(|a| a.target == p).cloned().unwrap_or_else(|| Item { name: p.to_string_lossy().rsplit('\\').next().unwrap_or("").to_string(), sub: String::new(), target: p.to_path_buf(), kind: Kind::App })
+    } else {
+        Item::from_path(p)
     }
 }
 
@@ -112,7 +347,128 @@ fn restart(p: &mut SearchPopup, root: &egui::Context) {
     }
 }
 
-fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, fill: egui::Color32) -> Option<Action> {
+/// Simge dokusu (önbellekte yoksa arka planda istenir, gelene kadar `None`).
+fn icon(p: &mut SearchPopup, ctx: &egui::Context, target: &Path) -> Option<TextureHandle> {
+    if let Some(t) = p.tex.get(target) {
+        return Some(t.clone());
+    }
+    let img = ICONS.lock().unwrap().as_ref().and_then(|m| m.get(target).cloned());
+    match img {
+        None => {
+            request_icon(target);
+            None
+        }
+        Some(None) => None,
+        Some(Some((w, h, px))) => {
+            let t = ctx.load_texture(target.to_string_lossy(), egui::ColorImage::from_rgba_premultiplied([w, h], &px), egui::TextureOptions::LINEAR);
+            p.tex.insert(target.to_path_buf(), t.clone());
+            Some(t)
+        }
+    }
+}
+
+/// Vurgu renginde yumuşak parıltı: dışa (`outward`) ya da içe doğru sönen ince çizgiler.
+fn glow(painter: &egui::Painter, rect: Rect, radius: u8, color: Color32, strength: f32, outward: bool) {
+    if strength <= 0.0 {
+        return;
+    }
+    for i in 0..6 {
+        let d = i as f32 * 1.5;
+        let a = strength * (1.0 - i as f32 / 6.0).powi(2);
+        let r = if outward { rect.expand(d) } else { rect.shrink(d) };
+        let cr = if outward { radius.saturating_add(d as u8) } else { radius.saturating_sub(d as u8) };
+        painter.rect_stroke(r, CornerRadius::same(cr), Stroke::new(1.5_f32, color.gamma_multiply(a)), StrokeKind::Inside);
+    }
+}
+
+/// Liste satırı: simge, ad, klasör. Tıklama seçer, çift tıklama açar, sağ tık sabitler.
+fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, pinned: bool, action: &mut Option<Action>) {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), egui::Sense::click());
+    let selected = idx == p.sel;
+    let cr = CornerRadius::same(look.radius);
+    if selected {
+        ui.painter().rect_filled(rect, cr, look.accent.gamma_multiply(0.22));
+        glow(ui.painter(), rect, look.radius, look.accent, look.neon, false);
+    } else if r.hovered() {
+        ui.painter().rect_filled(rect, cr, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
+    if let Some(t) = icon(p, ui.ctx(), &item.target) {
+        ui.painter().image(t.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    let text_x = icon_rect.right() + 10.0;
+    let color = ui.visuals().text_color();
+    let name = ui.painter().layout_no_wrap(item.name.clone(), egui::FontId::proportional(14.0), color);
+    let name_w = name.size().x;
+    let name_h = name.size().y;
+    ui.painter().with_clip_rect(rect).galley(pos2(text_x, rect.center().y - name_h / 2.0), name, color);
+    if !item.sub.is_empty() {
+        let weak = ui.visuals().weak_text_color();
+        let sub = ui.painter().layout_no_wrap(item.sub.clone(), egui::FontId::proportional(12.0), weak);
+        let x = text_x + name_w + 12.0;
+        if x < rect.right() - 20.0 {
+            let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(rect.right() - 8.0, rect.bottom()));
+            let y = rect.center().y - sub.size().y / 2.0;
+            ui.painter().with_clip_rect(clip).galley(pos2(x, y), sub, weak);
+        }
+    }
+    if selected && ui.ctx().input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp)) {
+        r.scroll_to_me(None);
+    }
+    if r.clicked() {
+        p.sel = idx;
+    }
+    if r.double_clicked() {
+        *action = Some(Action::Open(item.clone()));
+    }
+    r.context_menu(|ui| {
+        if ui.button(if pinned { "Sabitlemeyi kaldır" } else { "Sabitle" }).clicked() {
+            *action = Some(Action::TogglePin(item.target.clone()));
+            ui.close();
+        }
+    });
+}
+
+/// Sabitlenen öğe kutucuğu: büyük simge ve altında ad.
+fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, action: &mut Option<Action>) {
+    let (rect, r) = ui.allocate_exact_size(vec2(84.0, 76.0), egui::Sense::click());
+    let cr = CornerRadius::same(look.radius);
+    if idx == p.sel {
+        ui.painter().rect_filled(rect, cr, look.accent.gamma_multiply(0.22));
+        glow(ui.painter(), rect, look.radius, look.accent, look.neon, false);
+    } else if r.hovered() {
+        ui.painter().rect_filled(rect, cr, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 24.0), vec2(32.0, 32.0));
+    if let Some(t) = icon(p, ui.ctx(), &item.target) {
+        ui.painter().image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    let color = ui.visuals().text_color();
+    let name = ui.painter().layout(item.name.clone(), egui::FontId::proportional(12.0), color, rect.width() - 8.0);
+    let clip = Rect::from_min_max(pos2(rect.left() + 4.0, ir.bottom() + 4.0), rect.max);
+    let x = rect.center().x - name.size().x / 2.0;
+    ui.painter().with_clip_rect(clip).galley(pos2(x, ir.bottom() + 4.0), name, color);
+    if r.clicked() {
+        p.sel = idx;
+    }
+    if r.double_clicked() {
+        *action = Some(Action::Open(item.clone()));
+    }
+    r.context_menu(|ui| {
+        if ui.button("Sabitlemeyi kaldır").clicked() {
+            *action = Some(Action::TogglePin(item.target.clone()));
+            ui.close();
+        }
+    });
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(text).strong());
+    ui.add_space(2.0);
+}
+
+fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashSet<PathBuf>) -> Option<Action> {
     // Odak: ilk karelerde pencereyi öne getir; odak alındıktan sonra kaybedilirse kapan.
     p.frames += 1;
     let focused = ctx.input(|i| i.viewport().focused);
@@ -134,8 +490,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, fill: egui
     if ctx.input(|i| i.viewport().close_requested()) || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         return Some(Action::Close);
     }
-    let results: Vec<(PathBuf, bool)> = p.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| (e.path.clone(), e.is_dir)).collect()).unwrap_or_default();
-    let n = results.len();
+    let n = lists.len();
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) && n > 0 {
         p.sel = (p.sel + 1).min(n - 1);
     }
@@ -144,49 +499,89 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, fill: egui
     }
     let reveal = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter));
     let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-    if let Some((path, _)) = results.get(p.sel) {
-        if reveal {
-            return Some(Action::Reveal(path.clone()));
+    if let Some(item) = lists.get(p.sel) {
+        if reveal && item.kind != Kind::App {
+            return Some(Action::Reveal(item.target.clone()));
         }
         if open {
-            return Some(Action::Open(path.clone()));
+            return Some(Action::Open(item.clone()));
         }
     }
     let mut action = None;
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(fill).inner_margin(10.0)).show(ctx, |ui| {
-        let edit = ui.add(egui::TextEdit::singleline(&mut p.text).hint_text("Tüm bilgisayarda ara…").desired_width(f32::INFINITY));
-        if !edit.has_focus() && !p.focused_once {
-            edit.request_focus();
+    let frame = egui::Frame::new().fill(look.fill).corner_radius(CornerRadius::same(look.radius)).inner_margin(14.0);
+    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        glow(ui.painter(), ctx.screen_rect(), look.radius, look.accent, look.neon * 0.8, false);
+        // Arama kutusu
+        let box_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 38.0));
+        ui.painter().rect_filled(box_rect, CornerRadius::same(look.radius), ui.visuals().extreme_bg_color.gamma_multiply(0.85));
+        let edit = egui::TextEdit::singleline(&mut p.text)
+            .hint_text("Uygulama, dosya ya da klasör ara…")
+            .font(egui::FontId::proportional(16.0))
+            .margin(vec2(12.0, 9.0))
+            .desired_width(f32::INFINITY)
+            .frame(false);
+        let er = ui.add(edit);
+        glow(ui.painter(), box_rect, look.radius, look.accent, look.neon, true);
+        if !er.has_focus() && !p.focused_once {
+            er.request_focus();
         }
-        if edit.changed() {
+        if er.changed() {
             restart(p, root);
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
+        let np = lists.pins.len();
+        let na = lists.apps.len();
+        if p.text.trim().is_empty() {
+            if np > 0 {
+                heading(ui, "Sabitlenenler");
+                egui::ScrollArea::horizontal().id_salt("pins").show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, item) in lists.pins.iter().enumerate() {
+                            tile(ui, p, item, i, look, &mut action);
+                        }
+                    });
+                });
+            }
+            ui.columns(2, |cols| {
+                heading(&mut cols[0], "Uygulamalar");
+                if na == 0 {
+                    cols[0].weak("Yükleniyor…");
+                }
+                egui::ScrollArea::vertical().id_salt("apps").auto_shrink(false).show_rows(&mut cols[0], ROW_H, na, |ui, range| {
+                    for i in range {
+                        let item = &lists.apps[i];
+                        row(ui, p, item, np + i, look, pinned.contains(&item.target), &mut action);
+                    }
+                });
+                heading(&mut cols[1], "Son kullanılanlar");
+                egui::ScrollArea::vertical().id_salt("recent").auto_shrink(false).show(&mut cols[1], |ui| {
+                    if lists.rest.is_empty() {
+                        ui.weak("Henüz yok.");
+                    }
+                    for (i, item) in lists.rest.iter().enumerate() {
+                        row(ui, p, item, np + na + i, look, pinned.contains(&item.target), &mut action);
+                    }
+                });
+            });
+            return;
+        }
+        if na > 0 {
+            heading(ui, "Uygulamalar");
+            for (i, item) in lists.apps.iter().enumerate() {
+                row(ui, p, item, i, look, pinned.contains(&item.target), &mut action);
+            }
+        }
+        heading(ui, "Dosyalar");
         if !index::enabled() {
             ui.weak("Tüm bilgisayar dizini kapalı. Gezgin Fare > Ayarlar > Arama bölümünden açabilirsiniz.");
             return;
         }
-        let total = p.handle.as_ref().map(|h| h.total.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(0);
-        if !p.text.trim().is_empty() {
-            ui.weak(format!("{total} sonuç · Enter: aç · Ctrl+Enter: konumunu göster · Esc: kapat"));
-        }
-        let row_h = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, row_h, n, |ui, range| {
+        let total = p.handle.as_ref().map(|h| h.total.load(Ordering::Relaxed)).unwrap_or(0);
+        ui.weak(format!("{total} sonuç · Enter: aç · Ctrl+Enter: konumunu göster · Esc: kapat"));
+        egui::ScrollArea::vertical().id_salt("files").auto_shrink(false).show_rows(ui, ROW_H, lists.rest.len(), |ui, range| {
             for i in range {
-                let (path, is_dir) = &results[i];
-                let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-                let parent = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
-                let label = format!("{}{name}    {parent}", if *is_dir { "📁 " } else { "" });
-                let r = ui.add_sized([ui.available_width(), row_h], egui::Button::selectable(i == p.sel, label).truncate());
-                if i == p.sel && (ctx.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp))) {
-                    r.scroll_to_me(None);
-                }
-                if r.clicked() {
-                    p.sel = i;
-                }
-                if r.double_clicked() {
-                    action = Some(Action::Open(path.clone()));
-                }
+                let item = &lists.rest[i];
+                row(ui, p, item, na + i, look, pinned.contains(&item.target), &mut action);
             }
         });
     });
@@ -205,5 +600,23 @@ mod tests {
         assert_eq!(popup_pos(work, size, true), pos2(640.0, 1032.0 * 0.12));
         // Pencere ekrandan büyükse çalışma alanının sol üstüne yaslanır.
         assert_eq!(popup_pos([100.0, 50.0, 400.0, 300.0], size, false), pos2(100.0, 50.0));
+    }
+
+    #[test]
+    fn selection_walks_pins_then_apps_then_rest() {
+        let it = |n: &str| Item { name: n.into(), sub: String::new(), target: PathBuf::from(n), kind: Kind::File };
+        let l = Lists { pins: vec![it("p")], apps: vec![it("a1"), it("a2")], rest: vec![it("r")] };
+        let names: Vec<_> = (0..l.len()).map(|i| l.get(i).unwrap().name.clone()).collect();
+        assert_eq!(names, ["p", "a1", "a2", "r"]);
+        assert!(l.get(4).is_none());
+    }
+
+    #[test]
+    fn app_match_ignores_case_including_turkish() {
+        assert!(matches("Hesap Makinesi", "makine"));
+        assert!(matches("İnternet Seçenekleri", "internet"));
+        assert!(matches("Işık", "işik"));
+        assert!(is_app(Path::new("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")));
+        assert!(!is_app(Path::new("C:\\Windows")));
     }
 }

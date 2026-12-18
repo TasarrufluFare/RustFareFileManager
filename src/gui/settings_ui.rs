@@ -510,6 +510,11 @@ impl App {
                 ui.radio_value(&mut self.settings.search_popup_top, false, "Görev çubuğunun üstü");
                 ui.radio_value(&mut self.settings.search_popup_top, true, "Ekranın üst ortası");
             });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.settings.search_neon, "Neon parıltı (vurgu renginde)");
+                ui.add_enabled(self.settings.search_neon, egui::Slider::new(&mut self.settings.search_neon_strength, 0.1..=1.0).text("yoğunluk").show_value(false));
+            });
+            ui.add(egui::Slider::new(&mut self.settings.search_corner_radius, 0..=24).text("Köşe yuvarlaklığı (px)"));
         });
         ui.weak(
             "Windows araması açılınca kapatılır ve yazdığınız metinle Gezgin Fare'nin tüm bilgisayar araması \

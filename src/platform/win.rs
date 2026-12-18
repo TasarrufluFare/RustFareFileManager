@@ -2202,3 +2202,27 @@ pub fn set_taskbar_search_mode(v: Option<u32>) {
         let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(area.as_ptr() as isize), SMTO_ABORTIFHUNG, 500, None);
     }
 }
+
+/// Arama penceresi gibi ikincil, çerçevesiz bir pencereye Windows 11 görünümü verir: yuvarlak köşe,
+/// koyu/açık tema ve ana pencereyle aynı arka plan efekti (`kind`: DWMWA_SYSTEMBACKDROP_TYPE değeri;
+/// 1 = yok, 2 = Mika, 3 = Akrilik, 4 = Mika Alt).
+pub fn style_popup_window(hwnd: isize, kind: i32, dark: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE};
+    use windows::Win32::UI::Controls::MARGINS;
+    let h = HWND(hwnd as *mut c_void);
+    if h.0.is_null() {
+        return;
+    }
+    unsafe {
+        let round: i32 = 2; // DWMWCP_ROUND
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const i32 as *const c_void, 4);
+        let d: i32 = dark as i32;
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const i32 as *const c_void, 4);
+        if supports_backdrop() && kind > 1 {
+            // Çerçevesiz pencerede efektin istemci alanında görünmesi için çerçeve içeri genişletilir.
+            let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            let _ = DwmExtendFrameIntoClientArea(h, &m);
+            let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as *const c_void, 4);
+        }
+    }
+}
