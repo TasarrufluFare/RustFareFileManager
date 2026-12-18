@@ -312,6 +312,12 @@ unsafe fn on_windows_search(search: HWND) {
     }
 }
 
+/// Öndeki pencere Windows araması mı (ör. fare görev çubuğu arama düğmesinin üzerine gelince açılan
+/// önizleme)? Gezgin Fare arama penceresi bu durumda odak kaybını "kapat" saymaz.
+pub fn foreground_is_windows_search() -> bool {
+    is_windows_search(unsafe { GetForegroundWindow() })
+}
+
 /// Pencere Windows aramasına mı ait (Windows 11: SearchHost.exe, Windows 10: SearchApp.exe)?
 fn is_windows_search(h: HWND) -> bool {
     matches!(process_name(h).to_ascii_lowercase().as_str(), "searchhost.exe" | "searchapp.exe")

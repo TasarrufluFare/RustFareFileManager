@@ -528,6 +528,11 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         if age >= FOCUS_GRACE {
             p.focused_once = true;
         }
+    } else if p.focused_once && crate::platform::shellwatch::foreground_is_windows_search() {
+        // Odağı Windows araması aldı (görev çubuğu düğmesinin üzerine gelince açılan önizleme ya da
+        // düğmeye basış): kapanma; izleyici aramayı kapatıp bu pencereyi yeniden öne getirir.
+        win::bring_to_front(win::find_own_window(TITLE));
+        ctx.request_repaint_after(Duration::from_millis(50));
     } else if p.focused_once {
         early = Some(Action::Close);
     } else if age < FOCUS_GIVE_UP {
