@@ -6,6 +6,7 @@ pub mod cloud;
 pub mod colors;
 pub mod gallery;
 pub mod icons;
+pub mod search_popup;
 pub mod settings_ui;
 pub mod ui;
 pub mod views;

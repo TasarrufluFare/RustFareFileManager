@@ -1165,7 +1165,12 @@ pub fn mark_main_window(hwnd: isize) {
 
 /// Ana pencereyi öne getirir (başka bir uygulama öndeyken de: ön plan iş parçacığına geçici bağlanır).
 pub fn bring_main_to_front() {
-    let h = main_hwnd();
+    bring_to_front(main_hwnd().0 as isize);
+}
+
+/// Bu sürecin `hwnd` penceresini öne getirir (arama penceresi gibi ikincil pencereler için de).
+pub fn bring_to_front(hwnd: isize) {
+    let h = HWND(hwnd as *mut c_void);
     if h.0.is_null() {
         return;
     }
@@ -2125,5 +2130,31 @@ pub fn set_cloud_pin(path: &Path, pin: bool) -> Result<(), String> {
             a = (a | ATTR_UNPINNED) & !ATTR_PINNED;
         }
         SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(a)).map_err(|e| e.message().to_string())
+    }
+}
+
+/// Bu sürecin `title` başlıklı üst düzey penceresi (bulunamazsa 0).
+pub fn find_own_window(title: &str) -> isize {
+    let w = wide(title);
+    let Ok(h) = (unsafe { FindWindowW(PCWSTR::null(), PCWSTR(w.as_ptr())) }) else { return 0 };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if pid == std::process::id() { h.0 as isize } else { 0 }
+}
+
+/// Fare imlecinin bulunduğu ekranın çalışma alanı (görev çubuğu hariç), fiziksel piksel:
+/// [sol, üst, sağ, alt].
+pub fn work_area_at_cursor() -> [i32; 4] {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let m = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(m, &mut mi).as_bool() {
+            let r = mi.rcWork;
+            return [r.left, r.top, r.right, r.bottom];
+        }
+        [0, 0, 1920, 1040]
     }
 }

@@ -738,6 +738,8 @@ pub struct App {
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
+    /// Açık Gezgin Fare arama penceresi (Windows araması yerine; ADR 0004).
+    pub search_popup: Option<crate::gui::search_popup::SearchPopup>,
     pub hwnd_set: bool,
     pub last_title: String,
     pub settings_open: bool,
@@ -838,6 +840,7 @@ impl App {
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
+            search_popup: None,
             hwnd_set: false,
             last_title: String::new(),
             settings_open: false,
@@ -2796,7 +2799,11 @@ impl App {
                 }
                 crate::platform::shellwatch::Capture::ThisPc => self.new_tab(Loc::ThisPc),
                 crate::platform::shellwatch::Capture::Home => self.new_tab(Loc::Home),
-                crate::platform::shellwatch::Capture::Search(_) | crate::platform::shellwatch::Capture::Pick(_) => {}
+                crate::platform::shellwatch::Capture::Search(text) => {
+                    self.open_search_popup(text);
+                    return;
+                }
+                crate::platform::shellwatch::Capture::Pick(_) => {}
             }
         }
         win::bring_main_to_front();
@@ -3055,6 +3062,7 @@ impl eframe::App for App {
         self.sync_folder_prefs();
         self.sync_jump_list();
         self.sync_shell_watch();
+        self.show_search_popup(ctx);
         self.sync_background(ctx, frame);
         // Dizin değişiklikleri yalnızca görünür bir tüm bilgisayar araması ya da Arama ayarları
         // açıkken arayüzü yeniden çizdirsin.
@@ -3328,3 +3336,4 @@ fn style_visuals(ctx: &egui::Context) {
         }
     });
 }
+
