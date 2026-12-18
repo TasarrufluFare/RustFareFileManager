@@ -247,6 +247,11 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
 }
 
 unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
+    // Gezgin Fare arama penceresi açıkken öndeki pencere değişti (ör. görev çubuğuna basıldı): pencere
+    // hemen kontrol edip kapansın; yoksa kapanma 250 ms'e kadar gecikir ve aç/kapa yanlış sezilirdi.
+    if POPUP_STATE.lock().unwrap().0 {
+        wake();
+    }
     if c.search_replace && is_windows_search(hwnd) {
         unsafe { on_windows_search(hwnd) };
         return;
@@ -290,12 +295,12 @@ unsafe fn on_windows_search(search: HWND) {
     let (popup_open, closed_at) = *POPUP_STATE.lock().unwrap();
     // Görev çubuğu düğmesi aç/kapa çalışır: Gezgin Fare penceresi az önce (düğmeye basılınca odağı
     // kaybedip) kapandıysa bu basış "kapat" demektir; yeniden açma.
-    let toggle_off = !popup_open && closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+    let toggle_off = is_toggle_off(popup_open, closed_at.map(|t| t.elapsed()));
     // Açılış (uncloak) ve öne gelme olayları art arda gelir: kısa sürede bir kez işle. Pencere açıksa
     // her seferinde bildir (Gezgin Fare penceresi yeniden öne gelsin).
     let fresh = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let fresh = popup_open || s.last_search.is_none_or(|t| t.elapsed() > Duration::from_millis(400));
+        let fresh = popup_open || is_new_opening(s.last_search.map(|t| t.elapsed()));
         if fresh {
             s.last_search = Some(Instant::now());
         }
@@ -313,7 +318,7 @@ unsafe fn on_windows_search(search: HWND) {
     let esc_ok = || {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            let ok = s.last_esc.is_none_or(|t| t.elapsed() > Duration::from_millis(700));
+            let ok = is_new_opening(s.last_esc.map(|t| t.elapsed()));
             if ok {
                 s.last_esc = Some(Instant::now());
             }
@@ -327,6 +332,23 @@ unsafe fn on_windows_search(search: HWND) {
             keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
         }
     }
+}
+
+/// Aynı açılışın art arda gelen olayları (açılma + öne gelme, ~10 ms arayla) tek sayılır. Daha uzun
+/// tutulursa peş peşe tıklamada ikinci tıklamanın Esc'i engellenir ve Windows araması açık kalır.
+const SAME_OPENING: Duration = Duration::from_millis(150);
+/// Gezgin Fare penceresi bu kadar süre önce kapandıysa gelen Windows araması, kapatmak için basılan
+/// düğmenin sonucudur (basma → odak kaybı → bırakma → Windows araması açılır): yeniden açma.
+const TOGGLE_OFF_WINDOW: Duration = Duration::from_millis(250);
+
+/// Önceki olaydan bu yana geçen süreye göre bu olay yeni bir açılış mı?
+fn is_new_opening(last_ago: Option<Duration>) -> bool {
+    last_ago.is_none_or(|d| d > SAME_OPENING)
+}
+
+/// Windows araması, düğmeye basılarak Gezgin Fare penceresini kapatmanın yan etkisi mi?
+fn is_toggle_off(popup_open: bool, closed_ago: Option<Duration>) -> bool {
+    !popup_open && closed_ago.is_some_and(|d| d < TOGGLE_OFF_WINDOW)
 }
 
 /// Öndeki pencere Windows araması mı (ör. fare görev çubuğu arama düğmesinin üzerine gelince açılan
@@ -654,8 +676,24 @@ pub(crate) unsafe fn dialog_goto(dlg: HWND, dir: &Path) {
 
 #[cfg(test)]
 mod pick_tests {
-    use super::dialog_names;
+    use super::{dialog_names, is_new_opening, is_toggle_off, SAME_OPENING, TOGGLE_OFF_WINDOW};
     use std::path::PathBuf;
+    use std::time::Duration;
+
+    #[test]
+    fn rapid_clicks_are_new_openings_but_duplicate_events_are_not() {
+        assert!(is_new_opening(None));
+        assert!(!is_new_opening(Some(Duration::from_millis(10)))); // açılma + öne gelme olayı
+        assert!(is_new_opening(Some(SAME_OPENING + Duration::from_millis(1)))); // sonraki tıklama
+    }
+
+    #[test]
+    fn closing_by_button_is_toggle_off_only_shortly_after_close() {
+        assert!(is_toggle_off(false, Some(Duration::from_millis(100))));
+        assert!(!is_toggle_off(false, Some(TOGGLE_OFF_WINDOW + Duration::from_millis(1)))); // yeni tıklama: aç
+        assert!(!is_toggle_off(true, Some(Duration::from_millis(100)))); // pencere açık: kapatma değil
+        assert!(!is_toggle_off(false, None));
+    }
 
     #[test]
     fn dialog_names_quotes_file_names_only() {

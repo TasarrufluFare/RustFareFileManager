@@ -39,3 +39,11 @@ görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir p
   odak yoksa kapan" kuralı her açılışı 2 sn sonra kapatıyordu (kullanıcı tıklasa da). Odak artık `GetForegroundWindow`
   ile okunur; vazgeçip kapanma yok: odak hiç alınamadıysa kullanıcı başka bir pencereye geçince kapanır.
 
+## Addendum (görev çubuğu büyüteç ikonuna peş peşe tıklama)
+- Esc tekrar engeli 700 ms idi: ikinci tıklamanın Esc'i engelleniyor, Windows araması açık kalıyordu. Artık yalnızca
+  aynı açılışın art arda olayları (açılma + öne gelme, ~10 ms arayla) tek sayılır: 150 ms (`SAME_OPENING`).
+- Öndeki pencere değişince (ör. görev çubuğuna basınca) izleyici arama penceresini hemen uyandırır; pencere 250 ms'e kadar
+  gecikmeden kapanır. Kapanıştan sonra 250 ms içinde gelen Windows araması "kapatma düğmesinin yan etkisi" sayılır
+  (`TOGGLE_OFF_WINDOW`; eskiden 400 ms: sonraki tıklamayı da yutuyordu).
+- Karar fonksiyonları (`is_new_opening`, `is_toggle_off`) saf ve testli.
+

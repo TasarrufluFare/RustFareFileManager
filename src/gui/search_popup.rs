@@ -157,6 +157,8 @@ pub struct SearchPopup {
     frames: u32,
     /// Arka plan efekti/köşe bu açılışta pencereye uygulandı mı.
     styled: bool,
+    /// Bu karede klavyeyle (↑/↓/←/→) gezildi mi: seçili satır görünür alana kaydırılır.
+    nav: bool,
     /// Açılış anı: ilk anlarda odak kaybı (Windows araması kapanırken odağı başka pencereye verir)
     /// kapatma sebebi sayılmaz.
     opened_at: Option<Instant>,
@@ -174,6 +176,56 @@ pub fn popup_pos(work: [f32; 4], size: Vec2, top: bool) -> Pos2 {
     let x = (work[0] + work[2]) / 2.0 - size.x / 2.0;
     let y = if top { work[1] + (work[3] - work[1]) * 0.12 } else { work[3] - size.y - 12.0 };
     pos2(x.max(work[0]), y.max(work[1]))
+}
+
+/// Bir öğenin sabitleme durumu: sabit değil, aramada sabitli (kaldırılabilir) ya da Gezgin Fare'nin
+/// kendi sabitlediği klasör (buradan kaldırılamaz).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pin {
+    No,
+    Search,
+    Gf,
+}
+
+/// Sağ tık menüsü: sabitle / aramadaki sabitlemeyi kaldır; Gezgin Fare'nin sabitlediği klasörlerde pasif.
+fn pin_menu(r: &egui::Response, item: &Item, pin: Pin, action: &mut Option<Action>) {
+    r.context_menu(|ui| match pin {
+        Pin::Gf => {
+            ui.add_enabled(false, egui::Button::new("Gezgin Fare'de sabitli"));
+        }
+        _ => {
+            if ui.button(if pin == Pin::Search { "Sabitlemeyi kaldır" } else { "Sabitle" }).clicked() {
+                *action = Some(Action::TogglePin(item.target.clone()));
+                ui.close();
+            }
+        }
+    });
+}
+
+/// Boş arama kutusunda ←/→ sonrası seçim: sabit kutucuklar arasında gezer; uygulamalardan "Son kullanılanlar"
+/// sütununa (→) ve geri (←) geçer. Seçim sırası: sabitler, uygulamalar, son kullanılanlar.
+fn horizontal(sel: usize, np: usize, na: usize, nr: usize, right: bool) -> usize {
+    if sel < np {
+        if right { (sel + 1).min(np - 1) } else { sel.saturating_sub(1) }
+    } else if sel < np + na {
+        if right && nr > 0 { np + na } else { sel }
+    } else if !right && na > 0 {
+        np
+    } else {
+        sel
+    }
+}
+
+/// `show_rows` yalnızca görünen satırları çizer; klavyeyle seçilen satır görünür alanın dışındaysa oraya
+/// kaydırır (satır çizilmediği için kendi `scroll_to_me`'si çalışmaz).
+fn keep_visible(ui: &egui::Ui, range: &std::ops::Range<usize>, sel: Option<usize>, nav: bool) {
+    let Some(s) = sel else { return };
+    if !nav || range.contains(&s) {
+        return;
+    }
+    let step = ROW_H + ui.spacing().item_spacing.y;
+    let top = ui.max_rect().top() + (s as f32 - range.start as f32) * step;
+    ui.scroll_to_rect(Rect::from_min_size(pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), ROW_H)), None);
 }
 
 /// Pencere kapandıktan sonra `App` üzerinde uygulanacak eylem.
@@ -269,7 +321,8 @@ impl App {
         let all_apps = apps();
         if q.is_empty() {
             let mut pins: Vec<Item> = self.settings.pinned.iter().chain(&self.settings.search_pins).map(|p| pin_item(p, &all_apps)).collect();
-            pins.dedup_by(|a, b| a.target == b.target);
+            let mut seen = HashSet::new();
+            pins.retain(|i| seen.insert(i.target.clone()));
             let targets = self.recent_targets.lock().unwrap();
             let rest = self.recent.iter().filter_map(|e| targets.get(&e.path)).take(RECENT_COUNT).map(|t| Item::from_path(t, None)).collect();
             Lists { pins, apps: all_apps, rest }
@@ -298,7 +351,10 @@ impl App {
         let dark = self.theme_dark();
         let lists = self.search_lists();
         let lists = lists.as_ref();
-        let pinned: HashSet<PathBuf> = self.settings.pinned.iter().chain(&self.settings.search_pins).cloned().collect();
+        let mut pinned: HashMap<PathBuf, Pin> = self.settings.pinned.iter().map(|p| (p.clone(), Pin::Gf)).collect();
+        for p in &self.settings.search_pins {
+            pinned.entry(p.clone()).or_insert(Pin::Search);
+        }
         let root = self.ctx.clone();
         let p = &mut self.search_popup;
         let builder = ViewportBuilder::default()
@@ -428,7 +484,7 @@ fn glow(painter: &egui::Painter, rect: Rect, radius: u8, color: Color32, strengt
 }
 
 /// Liste satırı: simge, ad, klasör. Tıklama seçer, çift tıklama açar, sağ tık sabitler.
-fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, pinned: bool, action: &mut Option<Action>) {
+fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, pin: Pin, action: &mut Option<Action>) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), egui::Sense::click());
     let selected = idx == p.sel;
     let cr = CornerRadius::same(look.radius);
@@ -458,7 +514,8 @@ fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &L
             ui.painter().with_clip_rect(clip).galley(pos2(x, y), sub, weak);
         }
     }
-    if selected && ui.ctx().input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp)) {
+    // `p.nav`: ok tuşları `ui()` başında tüketildiği için `key_pressed` burada hep false olurdu.
+    if selected && p.nav {
         r.scroll_to_me(None);
     }
     if r.clicked() {
@@ -467,16 +524,11 @@ fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &L
     if r.double_clicked() {
         *action = Some(Action::Open(item.clone()));
     }
-    r.context_menu(|ui| {
-        if ui.button(if pinned { "Sabitlemeyi kaldır" } else { "Sabitle" }).clicked() {
-            *action = Some(Action::TogglePin(item.target.clone()));
-            ui.close();
-        }
-    });
+    pin_menu(&r, item, pin, action);
 }
 
 /// Sabitlenen öğe kutucuğu: büyük simge ve altında ad.
-fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, action: &mut Option<Action>) {
+fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, pin: Pin, action: &mut Option<Action>) {
     let (rect, r) = ui.allocate_exact_size(vec2(84.0, 76.0), egui::Sense::click());
     let cr = CornerRadius::same(look.radius);
     if idx == p.sel {
@@ -500,12 +552,7 @@ fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &
     if r.double_clicked() {
         *action = Some(Action::Open(item.clone()));
     }
-    r.context_menu(|ui| {
-        if ui.button("Sabitlemeyi kaldır").clicked() {
-            *action = Some(Action::TogglePin(item.target.clone()));
-            ui.close();
-        }
-    });
+    pin_menu(&r, item, pin, action);
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
@@ -520,7 +567,7 @@ const FOCUS_GRACE: Duration = Duration::from_millis(800);
 /// Açılıştan sonra Esc'in yok sayıldığı süre (bkz. `ui`).
 const ESC_GRACE: Duration = Duration::from_millis(1000);
 
-fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashSet<PathBuf>) -> Option<Action> {
+fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashMap<PathBuf, Pin>) -> Option<Action> {
     // Kapanma kararı verilse de bu kare tam çizilir: kapanış animasyonu ekrandaki görüntüyü kullanır,
     // boş kare gösterilirse pikseller siyah çıkar. Karar en sonda döndürülür.
     let mut early: Option<Action> = None;
@@ -562,12 +609,24 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         early = early.or(Some(Action::Close));
     }
     let n = lists.len();
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) && n > 0 {
+    let down = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown));
+    let up = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp));
+    if down && n > 0 {
         p.sel = (p.sel + 1).min(n - 1);
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
+    if up {
         p.sel = p.sel.saturating_sub(1);
     }
+    // ←/→ yalnızca arama kutusu boşken: yazarken metin imlecini oynatır.
+    let (left, right) = if p.text.is_empty() {
+        (ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft)), ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowRight)))
+    } else {
+        (false, false)
+    };
+    if left || right {
+        p.sel = horizontal(p.sel, lists.pins.len(), lists.apps.len(), lists.rest.len(), right);
+    }
+    p.nav = down || up || left || right;
     let reveal = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter));
     let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
     if let Some(item) = lists.get(p.sel) {
@@ -602,13 +661,14 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         ui.add_space(8.0);
         let np = lists.pins.len();
         let na = lists.apps.len();
+        let pin_of = |t: &Path| pinned.get(t).copied().unwrap_or(Pin::No);
         if p.text.trim().is_empty() {
             if np > 0 {
                 heading(ui, "Sabitlenenler");
                 egui::ScrollArea::horizontal().id_salt("pins").show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for (i, item) in lists.pins.iter().enumerate() {
-                            tile(ui, p, item, i, look, &mut action);
+                            tile(ui, p, item, i, look, pin_of(&item.target), &mut action);
                         }
                     });
                 });
@@ -618,10 +678,13 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
                 if na == 0 {
                     cols[0].weak("Yükleniyor…");
                 }
+                let sel_app = p.sel.checked_sub(np).filter(|i| *i < na);
+                let nav = p.nav;
                 egui::ScrollArea::vertical().id_salt("apps").auto_shrink(false).show_rows(&mut cols[0], ROW_H, na, |ui, range| {
+                    keep_visible(ui, &range, sel_app, nav);
                     for i in range {
                         let item = &lists.apps[i];
-                        row(ui, p, item, np + i, look, pinned.contains(&item.target), &mut action);
+                        row(ui, p, item, np + i, look, pin_of(&item.target), &mut action);
                     }
                 });
                 heading(&mut cols[1], "Son kullanılanlar");
@@ -630,7 +693,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
                         ui.weak("Henüz yok.");
                     }
                     for (i, item) in lists.rest.iter().enumerate() {
-                        row(ui, p, item, np + na + i, look, pinned.contains(&item.target), &mut action);
+                        row(ui, p, item, np + na + i, look, pin_of(&item.target), &mut action);
                     }
                 });
             });
@@ -639,7 +702,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         if na > 0 {
             heading(ui, "Uygulamalar");
             for (i, item) in lists.apps.iter().enumerate() {
-                row(ui, p, item, i, look, pinned.contains(&item.target), &mut action);
+                row(ui, p, item, i, look, pin_of(&item.target), &mut action);
             }
         }
         heading(ui, "Dosyalar");
@@ -649,10 +712,13 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         }
         let total = p.handle.as_ref().map(|h| h.total.load(Ordering::Relaxed)).unwrap_or(0);
         ui.weak(format!("{total} sonuç · Enter: aç · Ctrl+Enter: konumunu göster · Esc: kapat"));
+        let sel_file = p.sel.checked_sub(na).filter(|i| *i < lists.rest.len());
+        let nav = p.nav;
         egui::ScrollArea::vertical().id_salt("files").auto_shrink(false).show_rows(ui, ROW_H, lists.rest.len(), |ui, range| {
+            keep_visible(ui, &range, sel_file, nav);
             for i in range {
                 let item = &lists.rest[i];
-                row(ui, p, item, na + i, look, pinned.contains(&item.target), &mut action);
+                row(ui, p, item, na + i, look, pin_of(&item.target), &mut action);
             }
         });
     });
@@ -671,6 +737,18 @@ mod tests {
         assert_eq!(popup_pos(work, size, true), pos2(640.0, 1032.0 * 0.12));
         // Pencere ekrandan büyükse çalışma alanının sol üstüne yaslanır.
         assert_eq!(popup_pos([100.0, 50.0, 400.0, 300.0], size, false), pos2(100.0, 50.0));
+    }
+
+    #[test]
+    fn horizontal_moves_between_pins_and_columns() {
+        // 3 sabit, 5 uygulama, 4 son kullanılan: sıra 0-2 sabit, 3-7 uygulama, 8-11 son kullanılan
+        assert_eq!(horizontal(0, 3, 5, 4, true), 1);
+        assert_eq!(horizontal(2, 3, 5, 4, true), 2); // son kutucukta kalır
+        assert_eq!(horizontal(1, 3, 5, 4, false), 0);
+        assert_eq!(horizontal(5, 3, 5, 4, true), 8); // uygulamadan ilk son kullanılana
+        assert_eq!(horizontal(10, 3, 5, 4, false), 3); // son kullanılandan ilk uygulamaya
+        assert_eq!(horizontal(5, 3, 5, 0, true), 5); // son kullanılan yoksa yerinde
+        assert_eq!(horizontal(0, 0, 5, 4, false), 0); // sabit yok
     }
 
     #[test]

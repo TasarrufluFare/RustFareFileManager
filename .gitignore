@@ -33,3 +33,6 @@ desktop.ini
 
 # Superpowers plan çalışma alanı
 /.superpowers/
+
+# Hook ile yazılan tam sohbet kaydı: yerelde kalır, asla commit edilmez
+/docs/log/chat.md
