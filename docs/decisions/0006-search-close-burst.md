@@ -28,3 +28,11 @@ görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir p
 - Daha sakin: 0,5 sn, düşük hız (40–180 nokta/sn), yumuşak yavaşlama, hafif çekim, yuvarlatılmış kenarlı kareler,
   baştan başlayan sönme. Ekran görüntüleriyle doğrulandı (60/200/380 ms).
 
+## Addendum (tanı günlüğüyle bulunan hata)
+- Arama penceresi kullanırken kendiliğinden kapanıyordu. Geçici günlük: kapanma sebebi Esc tuşu, öndeki pencere
+  Gezgin Fare'nin kendisi. Windows araması açılırken hem açılma hem öne gelme olayında Esc gönderiliyordu; ilki aramayı
+  kapatınca ikincisi öne geçen Gezgin Fare penceresine gidiyor, tepsideyken uyuyan çizim döngüsü bunu bir sonraki fare
+  hareketinde işliyordu.
+- Düzeltme: Esc yalnızca arama öndeyken ve 700 ms içinde bir kez; pencere ilk 1 sn Esc'i yok sayar; açıkken girdi en geç
+  250 ms'de işlenir.
+

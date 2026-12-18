@@ -513,6 +513,8 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 /// Açılıştan sonra odak kaybının sayılmadığı süre: Windows araması Esc ile kapanırken odağı önceki
 /// pencereye (tepsideyken görünmez ana pencereye) verir; bu süre içinde pencere yeniden öne getirilir.
 const FOCUS_GRACE: Duration = Duration::from_millis(800);
+/// Açılıştan sonra Esc'in yok sayıldığı süre (bkz. `ui`).
+const ESC_GRACE: Duration = Duration::from_millis(1000);
 /// Bu süre içinde hiç odak alınamazsa pencere kapanır (her şeyin üstünde takılı kalmasın).
 const FOCUS_GIVE_UP: Duration = Duration::from_secs(2);
 
@@ -522,6 +524,8 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     let mut early: Option<Action> = None;
     p.frames += 1;
     let age = p.opened_at.map_or(Duration::ZERO, |t| t.elapsed());
+    // Açıkken girdi gecikmeden işlensin (tepsideyken çizim döngüsü kendiliğinden uyanmaz).
+    ctx.request_repaint_after(Duration::from_millis(250));
     // İlk karelerde odak bilgisi ana pencereden gelir; güvenilmez.
     let focused = if p.frames <= 2 { None } else { ctx.input(|i| i.viewport().focused) };
     if focused == Some(true) {
@@ -545,7 +549,10 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     if age < FOCUS_GRACE {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
-    if ctx.input(|i| i.viewport().close_requested()) || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+    // Açılıştan sonraki ilk saniyedeki Esc, Windows aramasını kapatmak için gönderilen tuştan artakalmış
+    // olabilir (tepsideyken çizim döngüsü uyuduğu için bir sonraki fare hareketinde işlenir): yok say.
+    let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) && age > ESC_GRACE;
+    if ctx.input(|i| i.viewport().close_requested()) || esc {
         early = early.or(Some(Action::Close));
     }
     let n = lists.len();

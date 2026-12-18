@@ -169,6 +169,9 @@ struct State {
     pick_done: HashSet<isize>,
     /// Son Windows araması yakalama anı: Esc ile kapanırken gelen tekrar olayları yok sayılır.
     last_search: Option<Instant>,
+    /// Son gönderilen Esc: bir açılışta açılma ve öne gelme olayları art arda gelir; ikinci Esc, arama
+    /// kapandıktan sonra öne gelen Gezgin Fare penceresine gidip onu kapatıyordu.
+    last_esc: Option<Instant>,
     /// Gezgin'de bırakılmasına karar verilen pencereler (Denetim Masası, test kökü dışı…).
     /// Yeniden gösterilince gelen "gösterildi" olayı onları tekrar yakalamasın.
     released: HashSet<isize>,
@@ -183,6 +186,7 @@ thread_local! {
         restore: None,
         pick_done: HashSet::new(),
         last_search: None,
+        last_esc: None,
         released: HashSet::new(),
     });
 }
@@ -302,9 +306,22 @@ unsafe fn on_windows_search(search: HWND) {
         CAPTURES.lock().unwrap().push(Capture::Search(text));
         wake();
     }
-    // Kapatma her olayda denenir (öne gelme açılıştan sonra gelebilir), ama yalnızca arama öndeyken.
+    // Kapatma her olayda denenir (öne gelme açılıştan sonra gelebilir), ama yalnızca arama öndeyken ve
+    // kısa sürede bir kez: tuş eşzamansız işlenir, ikinci Esc bir sonraki öndeki pencereye gider.
+    // Önce öndeki pencere kontrol edilir: arama henüz öne gelmemişken (açılma olayı) zamanlayıcı başlarsa
+    // hemen ardından gelen öne gelme olayındaki asıl Esc engellenirdi.
+    let esc_ok = || {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let ok = s.last_esc.is_none_or(|t| t.elapsed() > Duration::from_millis(700));
+            if ok {
+                s.last_esc = Some(Instant::now());
+            }
+            ok
+        })
+    };
     unsafe {
-        if GetForegroundWindow() == search {
+        if GetForegroundWindow() == search && esc_ok() {
             use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
             keybd_event(0x1B, 0, Default::default(), 0); // VK_ESCAPE
             keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
