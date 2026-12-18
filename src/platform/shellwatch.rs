@@ -14,8 +14,8 @@
 //!    seçim kipinde öne gelir; seçilen dosyalar kutunun dosya adı alanına yazılıp "Aç/Kaydet"e
 //!    basılır (`pick_send`, `pick_goto`). Yalnızca pencere mesajları; enjeksiyon yok.
 //! 4. **Windows araması yerine Gezgin Fare:** Öne gelen pencere `SearchHost.exe` sürecine aitse
-//!    yazılmış metin UI Automation ile okunur ve Gezgin Fare arama penceresi açılır; pencere odağı
-//!    alınca Windows araması kendiliğinden kapanır (ADR 0004). Tuş gönderilmez, kanca kullanılmaz.
+//!    yazılmış metin UI Automation ile okunur, arama (hâlâ öndeyse) Esc ile kapatılır ve Gezgin Fare
+//!    arama penceresi açılır (ADR 0004). Küresel klavye kancası kullanılmaz.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -228,7 +228,7 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
 unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
     // Windows 11: SearchHost.exe, Windows 10: SearchApp.exe
     if c.search_replace && matches!(process_name(hwnd).to_ascii_lowercase().as_str(), "searchhost.exe" | "searchapp.exe") {
-        unsafe { on_windows_search() };
+        unsafe { on_windows_search(hwnd) };
         return;
     }
     let is_dialog = class == "#32770" && unsafe { find_filename_edit(hwnd).is_some() };
@@ -263,9 +263,10 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
     });
 }
 
-/// Windows araması öne geldi: yazılmış metni al, Gezgin Fare'ye ilet (arama penceresi odağı alınca
-/// Windows araması kendiliğinden kapanır; başka bir pencereye tuş gönderilmez).
-unsafe fn on_windows_search() {
+/// Windows araması öne geldi: yazılmış metni al, aramayı kapat, Gezgin Fare'ye ilet.
+/// Windows araması odak kaybında kapanmaz (odağı geri alır); bu yüzden Esc gönderilir, ama yalnızca
+/// o an öndeki pencere hâlâ aramaysa: tuş başka bir pencereye gidemez.
+unsafe fn on_windows_search(search: HWND) {
     // Esc ile kapanırken arama birkaç kez daha öne gelebilir: kısa sürede bir kez işle.
     let fresh = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -279,6 +280,13 @@ unsafe fn on_windows_search() {
         return;
     }
     let text = unsafe { uia_focused_text() };
+    unsafe {
+        if GetForegroundWindow() == search {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+            keybd_event(0x1B, 0, Default::default(), 0); // VK_ESCAPE
+            keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
     CAPTURES.lock().unwrap().push(Capture::Search(text));
     wake();
 }

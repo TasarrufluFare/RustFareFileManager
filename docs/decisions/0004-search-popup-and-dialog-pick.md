@@ -10,8 +10,8 @@ tetikleyecek değişiklik yapılmasın**. ADR 0003 sonrası dizin (index) olduğ
 Sorgulama turlarında kararlaştırıldı:
 1. **Arama (Q3/Q4/Q8/Q9):** Mevcut süreç dışı `SetWinEventHook` izleyicisi, öne gelen pencerenin süreci `SearchHost.exe`
    ise yazılmış metni UI Automation ile okur ve Gezgin Fare'nin **ayrı arama
-   penceresini** açar; pencere odağı alınca Windows araması kendiliğinden kapanır (gözden geçirme sonrası: Esc tuşu
-   gönderilmez, başka pencereye yanlışlıkla gitmesin ve antivirüs açısından tuş sentezi olmasın). Arama penceresi (egui ikinci viewport, tema `apply_style` + `Area::Popup`) açar. Konum ayardan: görev çubuğu üstü
+   penceresini** açar. Windows araması odak kaybında kapanmadığı için (kullanıcı testinde doğrulandı) Esc gönderilir, ama
+   yalnızca o an öndeki pencere hâlâ aramaysa (tuş başka pencereye gidemez). Arama penceresi (egui ikinci viewport, tema `apply_style` + `Area::Popup`) açar. Konum ayardan: görev çubuğu üstü
    (varsayılan) ya da ekranın üst ortası. ↑/↓ seç, Enter aç, Ctrl+Enter ana pencerede konumunu göster, Esc / odak
    kaybı kapatır. Kısa bir Windows arama görüntüsü (~100–200 ms) kabul edildi.
 2. **Görev çubuğu teması (Q7 b):** Görev çubuğundaki kutu `explorer.exe` içinde çizilir; temalamak kod enjeksiyonu
@@ -24,7 +24,7 @@ Sorgulama turlarında kararlaştırıldı:
 4. **Varsayılanlar (Q6):** arama ve seçim kipi kapalı.
 5. **Antivirüs sınırı:** küresel klavye kancası (`WH_KEYBOARD_LL`), DLL/kod enjeksiyonu, süreç öldürme, IFEO/kayıt
    yönlendirmesi, sistem dosyası değişikliği yok. Kullanılanlar erişilebilirlik araçlarının yöntemleri:
-   `SetWinEventHook` (süreç dışı), UI Automation, pencere mesajları; öne getirme için mevcut F24 `keybd_event` dışında tuş gönderilmez.
+   `SetWinEventHook` (süreç dışı), UI Automation, pencere mesajları; tek tuş sentezi: öne getirme için mevcut F24 ve yalnızca arama öndeyken Esc.
 
 ## Consequences
 - Windows arama arayüzü değişirse (süreç adı) özellik sessizce çalışmaz; sistem etkilenmez.

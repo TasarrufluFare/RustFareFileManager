@@ -61,7 +61,8 @@ impl App {
 
     /// Açıksa arama penceresini çizer ve seçilen eylemi uygular (her karede çağrılır).
     pub fn show_search_popup(&mut self, ctx: &egui::Context) {
-        let fill = self.settings.area_fill(Area::Popup, self.theme_dark());
+        // Zemin tam opak: pencerenin arkasında bulanıklık yok, saydam zemin üstünde yazı okunmaz.
+        let fill = self.settings.area_fill(Area::Popup, self.theme_dark()).to_opaque();
         let root = self.ctx.clone();
         let Some(p) = self.search_popup.as_mut() else { return };
         let builder = ViewportBuilder::default()
@@ -72,6 +73,8 @@ impl App {
             .with_taskbar(false)
             .with_inner_size(SIZE)
             .with_position(p.pos)
+            // İlk kare çizilene kadar siyah görünmesin.
+            .with_transparent(true)
             .with_active(true);
         let mut action = None;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("rf-search-popup"), builder, |ctx, _| {
