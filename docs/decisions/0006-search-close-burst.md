@@ -46,4 +46,12 @@ görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir p
   gecikmeden kapanır. Kapanıştan sonra 250 ms içinde gelen Windows araması "kapatma düğmesinin yan etkisi" sayılır
   (`TOGGLE_OFF_WINDOW`; eskiden 400 ms: sonraki tıklamayı da yutuyordu).
 - Karar fonksiyonları (`is_new_opening`, `is_toggle_off`) saf ve testli.
+- Canlı ölçüm (gerçek fare tıklamalarıyla, 1 ms yoklama, 6 tıklama / 220 ms aralık): pencere açıkken büyüteç düğmesine
+  tıklayınca Windows araması her seferinde yaklaşık **215–227 ms** öndeki pencere oluyor (6 tıklamada 2–3 kez, toplam
+  ~430–665 ms). Odak görev çubuğuna değil doğrudan Windows aramasına geçiyor.
+- Süreyi kısaltmak için iki yol denendi ve **işe yaramadı** (aynı ölçüm): (a) arama penceresini arayüz karesini
+  beklemeden izleyici iş parçacığından öne almak: 211–229 ms; (b) Windows araması penceresini `ShowWindow(SW_HIDE)` ile
+  gizlemek: 209–668 ms. Süre Windows aramasının kendi açılış geçişinden geliyor; dışarıdan kısaltılamıyor. İkisi de geri alındı.
+- Kalıcı çözüm adayı (yapılmadı, kullanıcı kararı bekliyor): görev çubuğu aramasını gizlemek (`SearchboxTaskbarMode=0`) ve
+  Win+S'i `DisabledHotkeys` + `RegisterHotKey` ile doğrudan Gezgin Fare'ye bağlamak; böylece Windows araması hiç açılmaz.
 
