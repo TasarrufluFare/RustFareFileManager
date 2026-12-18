@@ -23,7 +23,7 @@ Windows 11 için Rust ile yazılmış dosya gezgini: egui (eframe 0.32) + Window
 | `testfiles/` | testlerin kullandığı örnek dosyalar; testler yalnızca `testfiles/_rf_*` altında çalışır |
 | `docs/` | kararlar, devir notları, sohbet kaydı, planlar |
 
-Bağımlılık yönü: `gui` → `platform` / `engine`; `engine::fsops` hiçbir modüle bağlı değil.
+Bağımlılıklar: `gui` → `platform` + `engine`. `engine` ↔ `platform` iki yönlü: `engine::index` → `platform::win`; `platform::launch`/`jumplist` → `engine::fsops`. `engine::fsops` hiçbir modüle bağlı değil. `platform` yalnızca testlerde `gui` kullanır.
 
 ## Komutlar
 
@@ -31,7 +31,7 @@ Bağımlılık yönü: `gui` → `platform` / `engine`; `engine::fsops` hiçbir 
 - Bilinen durum (taşımadan önce de vardı):
   - `engine::index::tests::query_speed_on_one_million_names` debug derlemede hep başarısız (hız sınırı; `--release` ile denenmedi).
   - `platform::win_tests::type_names_and_icons` tüm testlerle paralel koşunca ara sıra başarısız (Shell simge çağrısı); tek başına geçer.
-  - Beklenen: 33 geçer, 1 (bazen 2) başarısız, 4 atlanır.
+  - Beklenen: 33 geçer / 1 başarısız / 4 atlanır (kararsız test tetiklenirse 32 / 2 / 4).
 
 ## Çalışma kuralları
 
