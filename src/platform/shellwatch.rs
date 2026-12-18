@@ -74,13 +74,23 @@ static PICK_OUT: Mutex<Vec<PickOut>> = Mutex::new(Vec::new());
 /// art arda basılınca aç/kapa davranışı için.
 static POPUP_STATE: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
 
+/// Gezgin Fare arama penceresinin HWND değeri (0: yok). Windows araması açılınca pencere doğrudan izleyici
+/// iş parçacığından öne alınır; arayüz karesini beklemek Windows aramasını ~200 ms ekranda bırakıyordu.
+static POPUP_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 /// Arama penceresi açıldı/kapandı (Gezgin Fare arayüzünden bildirilir).
 pub fn set_search_popup_open(open: bool) {
     let mut s = POPUP_STATE.lock().unwrap();
     if s.0 && !open {
         s.1 = Some(Instant::now());
+        POPUP_HWND.store(0, std::sync::atomic::Ordering::SeqCst);
     }
     s.0 = open;
+}
+
+/// Arama penceresi oluşturuldu: izleyici gerektiğinde bunu öne alabilsin.
+pub fn set_search_popup_hwnd(hwnd: isize) {
+    POPUP_HWND.store(hwnd, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Seçilen dosyaları `dlg` iletişim kutusuna gönderir: dosya adı alanına yazar ve "Aç/Kaydet"e basar.
@@ -306,6 +316,14 @@ unsafe fn on_windows_search(search: HWND) {
         }
         fresh
     });
+    // Pencere zaten açıksa (ikinci tıklama / Win+S): Windows aramasını kapatan Esc'i beklemeden pencereyi hemen
+    // öne al; Windows araması odağı kaybedince kendiliğinden gizlenir.
+    if popup_open {
+        let h = POPUP_HWND.load(std::sync::atomic::Ordering::SeqCst);
+        if h != 0 {
+            crate::platform::win::bring_to_front(h);
+        }
+    }
     if fresh && !toggle_off {
         let text = unsafe { uia_focused_text() };
         CAPTURES.lock().unwrap().push(Capture::Search(text));

@@ -46,4 +46,9 @@ görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir p
   gecikmeden kapanır. Kapanıştan sonra 250 ms içinde gelen Windows araması "kapatma düğmesinin yan etkisi" sayılır
   (`TOGGLE_OFF_WINDOW`; eskiden 400 ms: sonraki tıklamayı da yutuyordu).
 - Karar fonksiyonları (`is_new_opening`, `is_toggle_off`) saf ve testli.
+- Canlı ölçüm (gerçek fare tıklamalarıyla, 1 ms yoklama): pencere açıkken büyüteç düğmesine her tıklamada Windows araması
+  yaklaşık 200–227 ms öndeydi (6 tıklamada 3 kez, toplam ~620–660 ms); odak görev çubuğuna değil doğrudan Windows
+  aramasına geçiyor, yani "odak değişti, pencere kapansın" yolu bu düğmede hiç çalışmıyor. Arama penceresi artık Windows
+  araması görünür olduğu anda izleyici iş parçacığından doğrudan öne alınıyor (arayüz karesi beklenmiyor).
+  Bu değişiklik henüz aynı ölçümle doğrulanmadı.
 
