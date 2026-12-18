@@ -58,9 +58,9 @@
 - Create: `.claude/hooks/chat_log.py` — reads hook JSON from stdin. On `UserPromptSubmit`: append `\n## YYYY-MM-DD HH:MM · user\n\n<prompt>\n` to `docs/log/chat.md`. On `Stop`: read `transcript_path` (JSONL), take the last `assistant` message's text blocks, append `## ... · claude` entry. Any exception → exit 0 silently. Uses `CLAUDE_PROJECT_DIR` for the repo root.
 - Create: `.claude/settings.json` — hooks `UserPromptSubmit` and `Stop`, each `python "$CLAUDE_PROJECT_DIR/.claude/hooks/chat_log.py"`.
 
-- [ ] Test: `echo '{"hook_event_name":"UserPromptSubmit","prompt":"deneme"}' | python .claude/hooks/chat_log.py` → `docs/log/chat.md` ends with the `deneme` entry; `echo '' | python .claude/hooks/chat_log.py` → exit 0, file unchanged.
-- [ ] Remove the test entry from `docs/log/chat.md`.
-- [ ] Commit: `chore: log every chat turn to docs/log/chat.md`
+- [x] Test: `echo '{"hook_event_name":"UserPromptSubmit","prompt":"deneme"}' | python .claude/hooks/chat_log.py` → `docs/log/chat.md` ends with the `deneme` entry; `echo '' | python .claude/hooks/chat_log.py` → exit 0, file unchanged.
+- [x] Remove the test entry from `docs/log/chat.md`.
+- [x] Commit: `chore: log every chat turn to docs/log/chat.md`
 
 ### Task 3: `src/engine/`
 
