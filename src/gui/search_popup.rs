@@ -12,7 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Key, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, ViewportBuilder, ViewportId};
 
@@ -53,11 +54,13 @@ enum Kind {
 }
 
 impl Item {
-    /// Dosya sistemi yolu için öğe (klasör/dosya ayrımı diskten).
-    fn from_path(p: &Path) -> Self {
+    /// Dosya sistemi yolu için öğe. `is_dir` bilinmiyorsa diske sorulur (yalnızca az sayıda öğe için:
+    /// arama sonuçlarında bu bilgi zaten gelir, binlerce sonuçta disk sorgusu donma yaratır).
+    fn from_path(p: &Path, is_dir: Option<bool>) -> Self {
         let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
         let sub = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
-        Item { name, sub, target: p.to_path_buf(), kind: if p.is_dir() { Kind::Dir } else { Kind::File } }
+        let dir = is_dir.unwrap_or_else(|| p.is_dir());
+        Item { name, sub, target: p.to_path_buf(), kind: if dir { Kind::Dir } else { Kind::File } }
     }
 }
 
@@ -154,6 +157,11 @@ pub struct SearchPopup {
     frames: u32,
     /// Arka plan efekti/köşe bu açılışta pencereye uygulandı mı.
     styled: bool,
+    /// Açılış anı: ilk anlarda odak kaybı (Windows araması kapanırken odağı başka pencereye verir)
+    /// kapatma sebebi sayılmaz.
+    opened_at: Option<Instant>,
+    /// Son kurulan listeler ve onları belirleyen anahtar: liste her karede değil, değişince kurulur.
+    cache: Option<(String, Arc<Lists>)>,
     tex: HashMap<PathBuf, TextureHandle>,
 }
 
@@ -219,6 +227,8 @@ impl App {
         p.focused_once = false;
         p.frames = 0;
         p.styled = false;
+        p.opened_at = Some(Instant::now());
+        p.cache = None;
         restart(p, &self.ctx);
         let _ = apps();
         if self.recent.is_empty() {
@@ -227,19 +237,33 @@ impl App {
         self.ctx.request_repaint();
     }
 
-    /// Boş durumdaki ve arama sırasındaki listeler.
-    fn search_lists(&self) -> Lists {
+    /// Boş durumdaki ve arama sırasındaki listeler; girdiler değişmediyse önbellekten.
+    fn search_lists(&mut self) -> Arc<Lists> {
+        let n_results = self.search_popup.handle.as_ref().map_or(0, |h| h.results.lock().unwrap().len());
+        let n_apps = APPS.lock().unwrap().as_ref().map_or(0, |v| v.len());
+        let key = format!("{}|{n_results}|{n_apps}|{}|{}|{}", self.search_popup.text, self.recent.len(), self.settings.pinned.len(), self.settings.search_pins.len());
+        if let Some((k, l)) = &self.search_popup.cache {
+            if *k == key {
+                return l.clone();
+            }
+        }
+        let l = Arc::new(self.build_lists());
+        self.search_popup.cache = Some((key, l.clone()));
+        l
+    }
+
+    fn build_lists(&self) -> Lists {
         let q = self.search_popup.text.trim();
         let all_apps = apps();
         if q.is_empty() {
             let mut pins: Vec<Item> = self.settings.pinned.iter().chain(&self.settings.search_pins).map(|p| pin_item(p, &all_apps)).collect();
             pins.dedup_by(|a, b| a.target == b.target);
             let targets = self.recent_targets.lock().unwrap();
-            let rest = self.recent.iter().filter_map(|e| targets.get(&e.path)).take(RECENT_COUNT).map(|t| Item::from_path(t)).collect();
+            let rest = self.recent.iter().filter_map(|e| targets.get(&e.path)).take(RECENT_COUNT).map(|t| Item::from_path(t, None)).collect();
             Lists { pins, apps: all_apps, rest }
         } else {
             let apps = all_apps.into_iter().filter(|a| matches(&a.name, q)).take(APP_MATCHES).collect();
-            let rest = self.search_popup.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| Item::from_path(&e.path)).collect()).unwrap_or_default();
+            let rest = self.search_popup.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| Item::from_path(&e.path, Some(e.is_dir))).collect()).unwrap_or_default();
             Lists { pins: Vec::new(), apps, rest }
         }
     }
@@ -261,6 +285,7 @@ impl App {
         };
         let dark = self.theme_dark();
         let lists = self.search_lists();
+        let lists = lists.as_ref();
         let pinned: HashSet<PathBuf> = self.settings.pinned.iter().chain(&self.settings.search_pins).cloned().collect();
         let root = self.ctx.clone();
         let p = &mut self.search_popup;
@@ -284,7 +309,7 @@ impl App {
                     p.styled = true;
                 }
             }
-            action = ui(p, ctx, &root, &look, &lists, &pinned);
+            action = ui(p, ctx, &root, &look, lists, &pinned);
         });
         let Some(action) = action else { return };
         match action {
@@ -331,7 +356,7 @@ fn pin_item(p: &Path, apps: &[Item]) -> Item {
     if is_app(p) {
         apps.iter().find(|a| a.target == p).cloned().unwrap_or_else(|| Item { name: p.to_string_lossy().rsplit('\\').next().unwrap_or("").to_string(), sub: String::new(), target: p.to_path_buf(), kind: Kind::App })
     } else {
-        Item::from_path(p)
+        Item::from_path(p, None)
     }
 }
 
@@ -468,24 +493,32 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
+/// Açılıştan sonra odak kaybının sayılmadığı süre: Windows araması Esc ile kapanırken odağı önceki
+/// pencereye (tepsideyken görünmez ana pencereye) verir; bu süre içinde pencere yeniden öne getirilir.
+const FOCUS_GRACE: Duration = Duration::from_millis(800);
+/// Bu süre içinde hiç odak alınamazsa pencere kapanır (her şeyin üstünde takılı kalmasın).
+const FOCUS_GIVE_UP: Duration = Duration::from_secs(2);
+
 fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashSet<PathBuf>) -> Option<Action> {
-    // Odak: ilk karelerde pencereyi öne getir; odak alındıktan sonra kaybedilirse kapan.
     p.frames += 1;
-    let focused = ctx.input(|i| i.viewport().focused);
-    if p.frames <= 3 {
-        win::bring_to_front(win::find_own_window(TITLE));
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
-    } else if focused == Some(true) {
-        p.focused_once = true;
+    let age = p.opened_at.map_or(Duration::ZERO, |t| t.elapsed());
+    // İlk karelerde odak bilgisi ana pencereden gelir; güvenilmez.
+    let focused = if p.frames <= 2 { None } else { ctx.input(|i| i.viewport().focused) };
+    if focused == Some(true) {
+        if age >= FOCUS_GRACE {
+            p.focused_once = true;
+        }
     } else if p.focused_once {
         return Some(Action::Close);
-    } else if p.frames < 40 {
-        // Windows ön plan kilidi reddettiyse kısa bir süre daha dene.
+    } else if age < FOCUS_GIVE_UP {
+        // Odak yok ya da çalındı: yeniden öne getir.
         win::bring_to_front(win::find_own_window(TITLE));
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        ctx.request_repaint_after(Duration::from_millis(50));
     } else {
-        // Hiç odak alınamadı: her şeyin üstünde takılı kalmasın.
         return Some(Action::Close);
+    }
+    if age < FOCUS_GRACE {
+        ctx.request_repaint_after(Duration::from_millis(50));
     }
     if ctx.input(|i| i.viewport().close_requested()) || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         return Some(Action::Close);

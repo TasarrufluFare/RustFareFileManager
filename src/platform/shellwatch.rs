@@ -180,6 +180,8 @@ unsafe fn run() {
         let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         let _h1: HWINEVENTHOOK = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, flags);
         let _h2: HWINEVENTHOOK = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_event), 0, 0, flags);
+        // Windows 11 araması hep vardır ve gizlenip (cloak) açılır: açıldığı an, öne gelmeden önce yakalamak için.
+        let _h3: HWINEVENTHOOK = SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, None, Some(on_event), 0, 0, flags);
         let _ = SetTimer(None, 0, TIMER_MS, Some(on_timer));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -221,13 +223,14 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
             }
         } else if event == EVENT_SYSTEM_FOREGROUND {
             on_foreground(hwnd, &class, &c);
+        } else if event == EVENT_OBJECT_UNCLOAKED && c.search_replace && is_windows_search(hwnd) {
+            on_windows_search(hwnd);
         }
     }
 }
 
 unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
-    // Windows 11: SearchHost.exe, Windows 10: SearchApp.exe
-    if c.search_replace && matches!(process_name(hwnd).to_ascii_lowercase().as_str(), "searchhost.exe" | "searchapp.exe") {
+    if c.search_replace && is_windows_search(hwnd) {
         unsafe { on_windows_search(hwnd) };
         return;
     }
@@ -267,7 +270,7 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
 /// Windows araması odak kaybında kapanmaz (odağı geri alır); bu yüzden Esc gönderilir, ama yalnızca
 /// o an öndeki pencere hâlâ aramaysa: tuş başka bir pencereye gidemez.
 unsafe fn on_windows_search(search: HWND) {
-    // Esc ile kapanırken arama birkaç kez daha öne gelebilir: kısa sürede bir kez işle.
+    // Açılış (uncloak) ve öne gelme olayları art arda gelir: Gezgin Fare penceresini kısa sürede bir kez aç.
     let fresh = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let fresh = s.last_search.is_none_or(|t| t.elapsed() > Duration::from_millis(800));
@@ -276,10 +279,12 @@ unsafe fn on_windows_search(search: HWND) {
         }
         fresh
     });
-    if !fresh {
-        return;
+    if fresh {
+        let text = unsafe { uia_focused_text() };
+        CAPTURES.lock().unwrap().push(Capture::Search(text));
+        wake();
     }
-    let text = unsafe { uia_focused_text() };
+    // Kapatma her olayda denenir (öne gelme açılıştan sonra gelebilir), ama yalnızca arama öndeyken.
     unsafe {
         if GetForegroundWindow() == search {
             use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
@@ -287,8 +292,11 @@ unsafe fn on_windows_search(search: HWND) {
             keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
         }
     }
-    CAPTURES.lock().unwrap().push(Capture::Search(text));
-    wake();
+}
+
+/// Pencere Windows aramasına mı ait (Windows 11: SearchHost.exe, Windows 10: SearchApp.exe)?
+fn is_windows_search(h: HWND) -> bool {
+    matches!(process_name(h).to_ascii_lowercase().as_str(), "searchhost.exe" | "searchapp.exe")
 }
 
 /// Pencerenin sahibi olan sürecin dosya adı (ör. `SearchHost.exe`); okunamazsa boş.
