@@ -10,9 +10,9 @@ use std::time::SystemTime;
 use chrono::Datelike;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense};
 
-use crate::app::{Action, App, DragPaths, Loc};
+use crate::gui::app::{Action, App, DragPaths, Loc};
 use crate::engine::fsops::{self, Entry};
-use crate::icons::IconKey;
+use crate::gui::icons::IconKey;
 use crate::platform::win;
 
 pub const IMAGE_EXT: &[&str] = &[

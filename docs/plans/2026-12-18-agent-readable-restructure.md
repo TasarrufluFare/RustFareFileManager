@@ -95,9 +95,9 @@
 - Create: `src/gui/mod.rs`
 - Modify: paths `crate::(app|ui|views|gallery|settings_ui|colors|icons|cloud)\b` → `crate::gui::\1`
 
-- [ ] `git mv`, sed.
-- [ ] `grep -rn 'include_\(bytes\|str\)!' src` → only `src/main.rs` (else fix the relative path).
-- [ ] Verify: `cargo build`, `cargo test` = baseline, `cargo build --manifest-path installer/Cargo.toml` OK, `cargo build --example bench` OK.
-- [ ] Update `AGENTS.md` folder map; append handoff `docs/handoff/2026-12-18-02-restructure-done.md`.
-- [ ] Commit: `refactor: move egui screens into src/gui`
-- [ ] Ask the user to run `graphify update .` so the map matches the new paths.
+- [x] `git mv`, sed.
+- [x] `grep -rn 'include_\(bytes\|str\)!' src` → only `src/main.rs` (else fix the relative path).
+- [x] Verify: `cargo build`, `cargo test` = baseline, `cargo build --manifest-path installer/Cargo.toml` OK, `cargo build --example bench` OK.
+- [x] Update `AGENTS.md` folder map; append handoff `docs/handoff/2026-12-18-02-restructure-done.md`.
+- [x] Commit: `refactor: move egui screens into src/gui`
+- [x] Ask the user to run `graphify update .` so the map matches the new paths.

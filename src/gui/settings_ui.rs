@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, RichText};
 
-use crate::app::{App, Backdrop, Settings, StartLoc, ViewMode};
+use crate::gui::app::{App, Backdrop, Settings, StartLoc, ViewMode};
 
 const ACCENTS: [(&str, [u8; 3]); 8] = [
     ("Windows mavisi", [0, 95, 184]),
@@ -22,7 +22,7 @@ impl App {
         }
         let mut open = true;
         // Ayarlar penceresi de renk ve saydamlık ayarlarına uyar.
-        let frame = egui::Frame::window(&ctx.style()).fill(self.settings.area_fill(crate::colors::Area::Popup, self.theme_dark()));
+        let frame = egui::Frame::window(&ctx.style()).fill(self.settings.area_fill(crate::gui::colors::Area::Popup, self.theme_dark()));
         egui::Window::new("Ayarlar")
             .frame(frame)
             .open(&mut open)
@@ -301,7 +301,7 @@ impl App {
         if ui.button("Hızlı erişimi varsayılana döndür").clicked() {
             self.settings.pinned = Settings::default().pinned;
             for i in 0..self.tabs.len() {
-                if self.tabs[i].loc == crate::app::Loc::Home {
+                if self.tabs[i].loc == crate::gui::app::Loc::Home {
                     self.load_tab(i, true);
                 }
             }
@@ -425,7 +425,7 @@ impl App {
         Self::section(ui, "Hızlı erişim — son kullanılanlar");
         ui.checkbox(&mut self.settings.show_recent, "Hızlı erişimde son kullanılan dosyaları göster");
         if ui.button("Son kullanılanları temizle…").clicked() {
-            self.dialog = Some(crate::app::Dialog::ConfirmClearRecent);
+            self.dialog = Some(crate::gui::app::Dialog::ConfirmClearRecent);
         }
     }
 
@@ -447,7 +447,7 @@ impl App {
                     }
                 }
             });
-            if !self.settings.start_path.is_empty() && !crate::app::normalize_path(std::path::Path::new(&self.settings.start_path)).is_dir() {
+            if !self.settings.start_path.is_empty() && !crate::gui::app::normalize_path(std::path::Path::new(&self.settings.start_path)).is_dir() {
                 ui.colored_label(Color32::from_rgb(196, 43, 28), "Bu klasör bulunamadı.");
             }
         });
@@ -505,7 +505,7 @@ impl App {
         );
         if self.settings.jump_list {
             let now = chrono::Utc::now().timestamp();
-            let freq = crate::app::frequent_folders(&self.settings.folder_visits, &self.settings.pinned, 12, now);
+            let freq = crate::gui::app::frequent_folders(&self.settings.folder_visits, &self.settings.pinned, 12, now);
             if freq.is_empty() {
                 ui.weak("Henüz sık kullanılan klasör yok (bir klasör en az iki kez açılınca listelenir).");
             } else {
@@ -579,7 +579,7 @@ impl App {
     // Renkler
 
     /// Etiket + renk düğmesi + "Varsayılan" düğmesi. Değişirse true.
-    fn color_row(ui: &mut egui::Ui, label: &str, val: &mut Option<crate::colors::Rgb>, default: Color32) -> bool {
+    fn color_row(ui: &mut egui::Ui, label: &str, val: &mut Option<crate::gui::colors::Rgb>, default: Color32) -> bool {
         let mut changed = false;
         ui.label(label);
         ui.horizontal(|ui| {
@@ -602,14 +602,14 @@ impl App {
     }
 
     fn settings_colors(&mut self, ui: &mut egui::Ui) {
-        use crate::colors::{auto_text, contrast, default_area, presets, rgb, Area};
+        use crate::gui::colors::{auto_text, contrast, default_area, presets, rgb, Area};
         let dark = self.theme_dark();
 
         Self::section(ui, "Hazır renk temaları");
         ui.horizontal_wrapped(|ui| {
             for p in presets() {
                 let c = &p.colors;
-                let sw = |o: Option<crate::colors::Rgb>, a: Area| o.map(rgb).unwrap_or_else(|| default_area(a, dark));
+                let sw = |o: Option<crate::gui::colors::Rgb>, a: Area| o.map(rgb).unwrap_or_else(|| default_area(a, dark));
                 let (title, nav, content) = (sw(c.title, Area::Title), sw(c.nav, Area::Nav), sw(c.content, Area::Content));
                 let folder = c.folder_text.map(rgb).unwrap_or(ui.visuals().text_color());
                 let selected = self.settings.colors == p.colors && self.settings.accent == p.accent;
@@ -635,7 +635,7 @@ impl App {
                     self.settings.colors = p.colors.clone();
                     self.settings.accent = p.accent;
                     // Koyu temalı paneller için arayüz denetimlerini de koyu temaya al.
-                    let theme_dark = p.colors.content.map(|c| crate::colors::luminance(rgb(c)) < 0.2);
+                    let theme_dark = p.colors.content.map(|c| crate::gui::colors::luminance(rgb(c)) < 0.2);
                     self.settings.dark = theme_dark;
                     ui.ctx().set_theme(match theme_dark {
                         Some(true) => egui::ThemePreference::Dark,
@@ -717,7 +717,7 @@ impl App {
 
         ui.add_space(8.0);
         if ui.button("Tüm renkleri sıfırla").clicked() {
-            self.settings.colors = crate::colors::Colors { tint_strength: 0.35, ..Default::default() };
+            self.settings.colors = crate::gui::colors::Colors { tint_strength: 0.35, ..Default::default() };
             self.settings.accent = None;
         }
     }

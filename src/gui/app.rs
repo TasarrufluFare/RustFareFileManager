@@ -12,7 +12,7 @@ use notify::Watcher;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::fsops::{self, Conflict, Entry, SearchHandle, SortKey, TransferMode};
-use crate::icons::IconCache;
+use crate::gui::icons::IconCache;
 use crate::engine::jobs::{self, Jobs, RedoKind, UndoAction};
 use crate::platform::win;
 
@@ -151,7 +151,7 @@ pub struct Settings {
     pub window_rect: Option<[i32; 4]>,
     pub window_max: bool,
     /// Kullanıcı renkleri (yazılar, paneller, saydamlık tonu).
-    pub colors: crate::colors::Colors,
+    pub colors: crate::gui::colors::Colors,
 }
 
 impl Settings {
@@ -312,7 +312,7 @@ impl Default for Settings {
             dialog_auto: false,
             window_rect: None,
             window_max: false,
-            colors: crate::colors::Colors { tint_strength: 0.35, ..Default::default() },
+            colors: crate::gui::colors::Colors { tint_strength: 0.35, ..Default::default() },
         }
     }
 }
@@ -370,7 +370,7 @@ pub fn is_wsl_server(server: &str) -> bool {
 impl Loc {
     pub fn title(&self) -> String {
         match self {
-            Loc::Home => crate::ui::home_title().into(),
+            Loc::Home => crate::gui::ui::home_title().into(),
             Loc::ThisPc => "Bu bilgisayar".into(),
             Loc::Recycle => "Geri Dönüşüm Kutusu".into(),
             Loc::Dir(p) => match p.file_name() {
@@ -387,9 +387,9 @@ impl Loc {
     pub fn icon_parse(&self) -> PathBuf {
         match self {
             Loc::Dir(p) => p.clone(),
-            Loc::Home => crate::ui::home_parse().into(),
-            Loc::ThisPc => crate::ui::PC_PARSE.into(),
-            Loc::Recycle => crate::ui::BIN_PARSE.into(),
+            Loc::Home => crate::gui::ui::home_parse().into(),
+            Loc::ThisPc => crate::gui::ui::PC_PARSE.into(),
+            Loc::Recycle => crate::gui::ui::BIN_PARSE.into(),
             Loc::Shell(p, _) => p.into(),
         }
     }
@@ -739,11 +739,11 @@ pub struct App {
     pub pref_key: Option<String>,
     pub fade_pending: bool,
     pub pref_snapshot: Option<FolderPrefs>,
-    pub cloud: crate::cloud::CloudCache,
+    pub cloud: crate::gui::cloud::CloudCache,
     pub bench_state: (bool, bool),
     /// Gezinti bölmesi ad alanı öğeleri (OneDrive, Ağ, Linux, Galeri, bulutlar).
     pub nav_items: Arc<Mutex<Vec<win::NavItem>>>,
-    pub gallery: Option<crate::gallery::Gallery>,
+    pub gallery: Option<crate::gui::gallery::Gallery>,
     pub gallery_filter: Option<PathBuf>,
 }
 
@@ -836,7 +836,7 @@ impl App {
             pref_key: None,
             fade_pending: true,
             pref_snapshot: None,
-            cloud: crate::cloud::CloudCache::new(&ctx),
+            cloud: crate::gui::cloud::CloudCache::new(&ctx),
             bench_state: (false, false),
             nav_items: Arc::new(Mutex::new(Vec::new())),
             gallery: None,
@@ -996,7 +996,7 @@ impl App {
                 self.tabs[i].error = None;
                 self.load_bin();
             }
-            Loc::Shell(..) if crate::gallery::is_gallery(&loc) => {
+            Loc::Shell(..) if crate::gui::gallery::is_gallery(&loc) => {
                 self.tabs[i].error = None;
                 self.ensure_gallery(false);
                 self.rebuild_items(i);
@@ -1054,7 +1054,7 @@ impl App {
 
     /// Filtreleme ve sıralamayı uygular; seçimi korur.
     pub fn rebuild_items(&mut self, i: usize) {
-        if crate::gallery::is_gallery(&self.tabs[i].loc) {
+        if crate::gui::gallery::is_gallery(&self.tabs[i].loc) {
             let v = self.gallery_entries();
             let tab = &mut self.tabs[i];
             tab.items = v;
@@ -1869,7 +1869,7 @@ impl App {
             Action::Forward => self.go_forward(),
             Action::Up => self.go_up(),
             Action::Refresh => {
-                if crate::gallery::is_gallery(&self.tabs[i].loc) {
+                if crate::gui::gallery::is_gallery(&self.tabs[i].loc) {
                     self.ensure_gallery(true);
                     return;
                 }
@@ -3075,7 +3075,7 @@ impl eframe::App for App {
         // Ctrl + fare tekerleği: simge boyutu
         if !self.text_focus && self.dialog.is_none() {
             let (zoom_delta, ctrl) = ctx.input(|i| (i.raw_scroll_delta.y, i.modifiers.ctrl));
-            if ctrl && zoom_delta != 0.0 && ctx.is_pointer_over_area() && !crate::gallery::is_gallery(&self.tabs[self.active].loc) {
+            if ctrl && zoom_delta != 0.0 && ctx.is_pointer_over_area() && !crate::gui::gallery::is_gallery(&self.tabs[self.active].loc) {
                 let order = [
                     ViewMode::Details,
                     ViewMode::List,
@@ -3260,10 +3260,10 @@ pub fn apply_style(ctx: &egui::Context, st: &Settings) {
         // Özel renkler: menüler, Ayarlar penceresi, iletişim kutuları ve ipuçları
         // "Menüler, ayarlar ve iletişim kutuları" rengine göre boyanır.
         if st.colors.customized() {
-            let bg = st.area_base(crate::colors::Area::Popup, dark);
-            crate::colors::style_widgets(&mut style.visuals, bg, crate::colors::auto_text(bg), accent);
+            let bg = st.area_base(crate::gui::colors::Area::Popup, dark);
+            crate::gui::colors::style_widgets(&mut style.visuals, bg, crate::gui::colors::auto_text(bg), accent);
             style.visuals.override_text_color = None;
-            let t = crate::colors::auto_text(bg);
+            let t = crate::gui::colors::auto_text(bg);
             for w in [
                 &mut style.visuals.widgets.noninteractive,
                 &mut style.visuals.widgets.inactive,
@@ -3273,7 +3273,7 @@ pub fn apply_style(ctx: &egui::Context, st: &Settings) {
             ] {
                 w.fg_stroke.color = t;
             }
-            style.visuals.widgets.noninteractive.fg_stroke.color = crate::colors::lerp(t, bg, 0.15);
+            style.visuals.widgets.noninteractive.fg_stroke.color = crate::gui::colors::lerp(t, bg, 0.15);
         }
     });
     }

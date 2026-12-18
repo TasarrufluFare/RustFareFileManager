@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn frequent_folders_ranked() {
-        use crate::app::{frequent_folders, FolderVisit};
+        use crate::gui::app::{frequent_folders, FolderVisit};
         let now = 1_000_000_000i64;
         let mut m = std::collections::HashMap::new();
         let mut add = |p: &str, count, days_ago: i64| {

@@ -1,17 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
-mod cloud;
 mod engine;
-mod colors;
-mod gallery;
-mod icons;
+mod gui;
 mod platform;
-mod settings_ui;
-mod ui;
-mod views;
 
 use eframe::egui;
+use gui::app;
 use platform::{tray, win};
 
 fn load_fonts(ctx: &egui::Context) -> bool {

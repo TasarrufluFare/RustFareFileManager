@@ -28,7 +28,10 @@ Bağımlılık yönü: `gui` → `platform` / `engine`; `engine::fsops` hiçbir 
 ## Komutlar
 
 - Derle: `cargo build` · Test: `cargo test` · Kurulum paketi: `powershell -File .\build_setup.ps1`
-- Bilinen durum: `index::tests::query_speed_on_one_million_names` debug derlemede başarısız (hız sınırı). Diğer 33 test geçer.
+- Bilinen durum (taşımadan önce de vardı):
+  - `engine::index::tests::query_speed_on_one_million_names` debug derlemede hep başarısız (hız sınırı; `--release` ile denenmedi).
+  - `platform::win_tests::type_names_and_icons` tüm testlerle paralel koşunca ara sıra başarısız (Shell simge çağrısı); tek başına geçer.
+  - Beklenen: 33 geçer, 1 (bazen 2) başarısız, 4 atlanır.
 
 ## Çalışma kuralları
 

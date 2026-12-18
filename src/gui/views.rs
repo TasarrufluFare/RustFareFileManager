@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Galley, Rect, RichText, Sense, Vec2};
 
-use crate::app::{Action, App, DragPaths, Loc, ViewMode, COLS, COL_NAMES};
+use crate::gui::app::{Action, App, DragPaths, Loc, ViewMode, COLS, COL_NAMES};
 use crate::engine::fsops::{self, Entry, SortKey};
-use crate::icons::IconKey;
-use crate::ui::{drop_mode, g};
+use crate::gui::icons::IconKey;
+use crate::gui::ui::{drop_mode, g};
 use crate::platform::win;
 
 pub const STATUS_COL: usize = 100;
@@ -166,7 +166,7 @@ impl App {
             Loc::Home => self.draw_home(ui),
             Loc::ThisPc => self.draw_this_pc(ui),
             Loc::Recycle => self.draw_bin(ui),
-            l if crate::gallery::is_gallery(&l) => self.draw_gallery(ui),
+            l if crate::gui::gallery::is_gallery(&l) => self.draw_gallery(ui),
             Loc::Dir(_) | Loc::Shell(..) => self.draw_folder(ui),
         }
     }
@@ -235,7 +235,7 @@ impl App {
                 self.settings.col_widths[c] = (self.settings.col_widths[c] + hr.drag_delta().x).clamp(50.0, 1200.0);
             }
             if hr.double_clicked() {
-                self.settings.col_widths[c] = crate::app::Settings::default().col_widths[c];
+                self.settings.col_widths[c] = crate::gui::app::Settings::default().col_widths[c];
             }
             x += w;
         }
@@ -345,7 +345,7 @@ impl App {
                     self.actions.push(Action::Open(e.path.clone()));
                 }
                 if resp.middle_clicked() && e.is_dir {
-                    self.actions.push(Action::NewTab(crate::app::loc_for(&e)));
+                    self.actions.push(Action::NewTab(crate::gui::app::loc_for(&e)));
                 }
                 if resp.secondary_clicked() && !selected {
                     self.tabs[a].select_only(i);
@@ -528,7 +528,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn paint_item(&mut self, ui: &egui::Ui, rect: Rect, e: &Entry, view: ViewMode, cols: &[usize], selected: bool, hovered: bool, focused: bool) {
         let vis = ui.visuals();
-        let (sel_fill, hover_fill) = self.area_selection(crate::colors::Area::Content, vis);
+        let (sel_fill, hover_fill) = self.area_selection(crate::gui::colors::Area::Content, vis);
         let p = ui.painter();
         if selected {
             p.rect_filled(rect, 3.0, sel_fill);
@@ -554,7 +554,7 @@ impl App {
         // Bulut durumu rozeti (simgenin sol alt köşesi)
         let badge = |r: Rect, rad: f32| {
             if let Some(s) = cstate {
-                crate::cloud::paint_badge(ui.painter(), pos2(r.left() + rad - 1.0, r.bottom() - rad + 1.0), rad, s, dark, has_icons);
+                crate::gui::cloud::paint_badge(ui.painter(), pos2(r.left() + rad - 1.0, r.bottom() - rad + 1.0), rad, s, dark, has_icons);
             }
         };
 
@@ -583,7 +583,7 @@ impl App {
                     match c {
                         STATUS_COL => {
                             if let Some(s) = cstate {
-                                crate::cloud::paint_badge(ui.painter(), pos2(cr.left() + 16.0, cr.center().y), 7.5, s, dark, has_icons);
+                                crate::gui::cloud::paint_badge(ui.painter(), pos2(cr.left() + 16.0, cr.center().y), 7.5, s, dark, has_icons);
                             }
                         }
                         0 => {
@@ -698,7 +698,7 @@ impl App {
                 self.actions.push(Action::Open(e.path.clone()));
             }
             if e.is_dir && ui.button("Yeni sekmede aç").clicked() {
-                self.actions.push(Action::NewTab(crate::app::loc_for(e)));
+                self.actions.push(Action::NewTab(crate::gui::app::loc_for(e)));
             }
             ui.separator();
             if ui.button("Özellikler").clicked() {
@@ -736,7 +736,7 @@ impl App {
         if e.ext == "zip" && !multi && ui.button("Tümünü ayıkla").clicked() {
             self.actions.push(Action::Extract(e.path.clone()));
         }
-        if (searching || crate::gallery::is_gallery(&self.tabs[a].loc)) && ui.button("Dosya konumunu aç").clicked() {
+        if (searching || crate::gui::gallery::is_gallery(&self.tabs[a].loc)) && ui.button("Dosya konumunu aç").clicked() {
             self.actions.push(Action::OpenLocation(e.path.clone()));
         }
         if e.is_dir {

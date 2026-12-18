@@ -6,7 +6,7 @@
 use eframe::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{App, Settings};
+use crate::gui::app::{App, Settings};
 
 pub type Rgb = [u8; 3];
 

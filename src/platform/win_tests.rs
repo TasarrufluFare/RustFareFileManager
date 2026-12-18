@@ -157,7 +157,7 @@ fn gallery_scans_and_sorts() {
     old.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
     drop(old);
     let ctx = eframe::egui::Context::default();
-    let mut g = crate::gallery::Gallery::start(vec![sb.0.clone()], &ctx);
+    let mut g = crate::gui::gallery::Gallery::start(vec![sb.0.clone()], &ctx);
     while g.scanning.load(std::sync::atomic::Ordering::Relaxed) {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

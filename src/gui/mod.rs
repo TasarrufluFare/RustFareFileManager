@@ -1,0 +1,11 @@
+//! egui arayüzü: uygulama durumu (`app`), ekran çizimi (`ui`, `views`),
+//! galeri, ayarlar ekranı, renkler, simge ve bulut durumu önbellekleri.
+
+pub mod app;
+pub mod cloud;
+pub mod colors;
+pub mod gallery;
+pub mod icons;
+pub mod settings_ui;
+pub mod ui;
+pub mod views;

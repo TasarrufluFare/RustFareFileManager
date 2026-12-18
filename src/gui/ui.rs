@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
 
-use crate::app::{Action, App, Dialog, DialogKind, DragPaths, Loc, ViewMode, COL_NAMES};
-use crate::colors::Area;
+use crate::gui::app::{Action, App, Dialog, DialogKind, DragPaths, Loc, ViewMode, COL_NAMES};
+use crate::gui::colors::Area;
 use crate::engine::fsops::{self, Conflict, SortKey, TransferMode};
-use crate::icons::IconKey;
+use crate::gui::icons::IconKey;
 use crate::platform::win;
 
 /// Segoe Fluent / MDL2 simge kodları.
@@ -217,7 +217,7 @@ impl App {
                         ui.painter().image(t, icon_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                     }
                     let title = self.tabs[i].loc.title();
-                    let galley = crate::views::galley(ui, &title, egui::FontId::proportional(13.0), fg, text_rect.width(), 1);
+                    let galley = crate::gui::views::galley(ui, &title, egui::FontId::proportional(13.0), fg, text_rect.width(), 1);
                     ui.painter().galley(egui::pos2(text_rect.left(), rect.center().y - galley.size().y / 2.0), galley, fg);
                     let close = ui.interact(close_rect, ui.id().with(("tabclose", i)), Sense::click());
                     if close.hovered() {
@@ -434,9 +434,9 @@ impl App {
                     .iter()
                     .filter_map(|n| n.fs.clone().map(|f| (n.title.clone(), f)))
                     .find(|(_, f)| fsops::is_inside(p, f));
-                let unc = crate::app::unc_parts(p);
+                let unc = crate::gui::app::unc_parts(p);
                 if let Some((server, _)) = &unc {
-                    if crate::app::is_wsl_server(server) {
+                    if crate::gui::app::is_wsl_server(server) {
                         segs.push(("Linux".into(), Loc::Shell(win::LINUX_PARSE.into(), "Linux".into())));
                     } else {
                         segs.push(("Ağ".into(), Loc::Shell(win::NETWORK_PARSE.into(), "Ağ".into())));
@@ -790,7 +790,7 @@ impl App {
         });
         if let Some(d) = self.tab().dir() {
             ui.separator();
-            let has = self.settings.folder_prefs.contains_key(&crate::app::folder_key(d));
+            let has = self.settings.folder_prefs.contains_key(&crate::gui::app::folder_key(d));
             ui.weak("Ayarlar yalnızca bu klasör için kaydedilir.");
             if ui.add_enabled(has, egui::Button::new("Bu klasörü varsayılana döndür")).clicked() {
                 self.actions.push(Action::ResetFolderPrefs);
@@ -961,7 +961,7 @@ impl App {
         }
         let text_x = icon_rect.right() + 8.0;
         let tc = self.settings.name_color(true, vis.text_color());
-        let galley = crate::views::galley(ui, label, egui::FontId::proportional(13.5), tc, rect.right() - text_x - 4.0, 1);
+        let galley = crate::gui::views::galley(ui, label, egui::FontId::proportional(13.5), tc, rect.right() - text_x - 4.0, 1);
         ui.painter().galley(egui::pos2(text_x, rect.center().y - galley.size().y / 2.0), galley, tc);
 
         if resp.clicked() && !toggled {
@@ -1394,7 +1394,7 @@ impl App {
                 ui.weak("Durum");
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                    crate::cloud::paint_badge(ui.painter(), r.center(), 7.0, st, ui.visuals().dark_mode, self.has_icon_font);
+                    crate::gui::cloud::paint_badge(ui.painter(), r.center(), 7.0, st, ui.visuals().dark_mode, self.has_icon_font);
                     ui.label(st.label());
                 });
                 ui.end_row();
@@ -1700,7 +1700,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Hızlı erişimi varsayılana döndür").clicked() {
-                            self.settings.pinned = crate::app::Settings::default().pinned;
+                            self.settings.pinned = crate::gui::app::Settings::default().pinned;
                         }
                         if ui.button("Tamam").clicked() {
                             close = true;
