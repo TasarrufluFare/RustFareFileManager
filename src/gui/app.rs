@@ -3028,6 +3028,10 @@ impl App {
             if p.is_empty() {
                 continue;
             }
+            if p == win::SEARCH_REQUEST {
+                self.open_search_popup(String::new());
+                continue;
+            }
             let path = normalize_path(Path::new(&p));
             if path.is_dir() {
                 self.new_tab(Loc::Dir(path));

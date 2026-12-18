@@ -20,3 +20,4 @@ Kodda ve dokümanlarda bu adları aynen kullan. Tanım değişirse burayı ve il
 | **SearchPopup** | `src/gui/search_popup.rs` | Windows araması yerine açılan, temalı tüm bilgisayar arama penceresi (egui ikinci viewport). |
 | **seçim kipi (pick)** | `App::pick`, `shellwatch::pick_send` | Başka programın Aç/Kaydet penceresi için dosyayı Gezgin Fare'de seçip o pencereye gönderme. |
 | **Burst** | `src/gui/burst.rs` | Arama penceresi kapanırken pikselleri ekrana saçılan animasyon (ayardan kapatılabilir). |
+| **Gezgin Ara** | `win::create_search_shortcut`, `--search` | Görev çubuğuna sabitlenen ayrı büyüteç düğmesi; çalışan Gezgin Fare'de arama penceresini açar (ADR 0007). |

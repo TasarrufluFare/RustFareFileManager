@@ -99,6 +99,14 @@ fn main() -> eframe::Result<()> {
         }
         tray::STARTED_IN_BACKGROUND.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    // "Gezgin Ara" düğmesi: çalışan Gezgin Fare'de arama penceresini aç; çalışan yoksa tepside başla ve aç.
+    if args.iter().any(|a| a == "--search") {
+        if !new_window && win::forward_to_running(win::SEARCH_REQUEST) {
+            return Ok(());
+        }
+        tray::STARTED_IN_BACKGROUND.store(true, std::sync::atomic::Ordering::SeqCst);
+        win::queue_open_request(win::SEARCH_REQUEST);
+    }
     if args.iter().any(|a| a == "--timing") {
         // Başlatma süresi ölçümü: %TEMP%\rustfare-timing.log
         std::env::set_var("RUSTFARE_BENCH_LOG", std::env::temp_dir().join("rustfare-timing.log"));

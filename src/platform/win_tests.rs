@@ -215,3 +215,16 @@ fn icon_fallback_chain_works() {
     let home = PathBuf::from("::{679F85CB-0220-4080-B29B-5540CC05AAB6}"); // Windows 10 Hızlı erişim
     println!("hızlı erişim yedek: {}", win::shell_image_fallback(&home, 32, true).is_some());
 }
+
+#[test]
+fn search_shortcut_carries_args_icon_and_own_app_id() {
+    win::com_init_sta();
+    let sb = Sandbox::new("ara");
+    let lnk = sb.0.join("Gezgin Ara.lnk");
+    let exe = std::env::current_exe().unwrap();
+    win::create_shortcut_ex(&exe, &lnk, "--search", None, Some(win::SEARCH_APP_ID), "Gezgin Fare ile ara").unwrap();
+    let (args, id) = win::shortcut_args_and_app_id(&lnk).expect("kısayol okunamadı");
+    assert_eq!(args, "--search");
+    assert_eq!(id.as_deref(), Some(win::SEARCH_APP_ID), "ayrı görev çubuğu düğmesi için kendi kimliği olmalı");
+    assert!(fsops::same_path(&win::resolve_shortcut(&lnk).unwrap(), &exe));
+}

@@ -503,6 +503,20 @@ impl App {
              \"Bu klasörü seç\" ile pencereyi o klasöre götürün; Esc iptal eder.",
         );
         ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("Görev çubuğu için \"Gezgin Ara\" düğmesi oluştur").clicked() {
+                match crate::platform::win::create_search_shortcut() {
+                    Ok(_) => self.toast("Başlat menüsüne \"Gezgin Ara\" eklendi: sağ tıklayıp \"Görev çubuğuna sabitle\"yi seçin."),
+                    Err(e) => self.error(format!("Kısayol oluşturulamadı: {e}")),
+                }
+            }
+        });
+        ui.weak(
+            "Windows aramasına dokunmadan, görev çubuğuna kendi büyütecinizi koyar: tıklayınca Gezgin Fare arama penceresi \
+             açılır, Windows araması olduğu gibi kalır. Windows uygulamaların kendini görev çubuğuna sabitlemesine izin \
+             vermediği için sabitleme işini bir kez siz yaparsınız.",
+        );
+        ui.add_space(4.0);
         ui.checkbox(&mut self.settings.search_replace, "Windows araması (Win+S, görev çubuğu) yerine Gezgin Fare arama penceresini aç");
         ui.add_enabled_ui(self.settings.search_replace, |ui| {
             ui.horizontal(|ui| {

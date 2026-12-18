@@ -670,6 +670,92 @@ pub fn create_shortcut(target: &Path, lnk: &Path) -> Result<(), String> {
     }
 }
 
+/// Bağımsız değişkenli, simgeli ve isteğe bağlı uygulama kimlikli (AppUserModelID) kısayol oluşturur.
+/// Ayrı uygulama kimliği, görev çubuğuna sabitlenen kısayolun aynı exe'nin kendi düğmesiyle birleşmemesini sağlar.
+pub fn create_shortcut_ex(target: &Path, lnk: &Path, args: &str, icon: Option<&Path>, app_id: Option<&str>, description: &str) -> Result<(), String> {
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    let err = |e: windows::core::Error| e.message().to_string();
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(err)?;
+        let wt = wide(target.as_os_str());
+        link.SetPath(PCWSTR(wt.as_ptr())).map_err(err)?;
+        if let Some(dir) = target.parent() {
+            let wd = wide(dir.as_os_str());
+            let _ = link.SetWorkingDirectory(PCWSTR(wd.as_ptr()));
+        }
+        let wa = wide(args);
+        link.SetArguments(PCWSTR(wa.as_ptr())).map_err(err)?;
+        let wdsc = wide(description);
+        let _ = link.SetDescription(PCWSTR(wdsc.as_ptr()));
+        if let Some(i) = icon {
+            let wi = wide(i.as_os_str());
+            let _ = link.SetIconLocation(PCWSTR(wi.as_ptr()), 0);
+        }
+        if let Some(id) = app_id {
+            // InitPropVariantFromString karşılığı (bkz. jumplist): CoTaskMem kopyası, sonra PropVariantClear.
+            let ps: IPropertyStore = link.cast().map_err(err)?;
+            let wid = wide(id);
+            let dup = SHStrDupW(PCWSTR(wid.as_ptr())).map_err(err)?;
+            let mut pv = PROPVARIANT::default();
+            {
+                let inner = &mut *pv.Anonymous.Anonymous;
+                inner.vt = VT_LPWSTR;
+                inner.Anonymous.pwszVal = dup;
+            }
+            let r = ps.SetValue(&PKEY_AppUserModel_ID, &pv);
+            let _ = PropVariantClear(&mut pv);
+            r.map_err(err)?;
+            ps.Commit().map_err(err)?;
+        }
+        let pf: IPersistFile = link.cast().map_err(err)?;
+        let wl = wide(lnk.as_os_str());
+        pf.Save(PCWSTR(wl.as_ptr()), true).map_err(err)
+    }
+}
+
+/// "Gezgin Ara" düğmesinin uygulama kimliği: Gezgin Fare'den ayrı bir görev çubuğu düğmesi olur.
+pub const SEARCH_APP_ID: &str = "GezginFare.Ara";
+
+/// Başlat menüsüne büyüteç simgeli "Gezgin Ara" kısayolunu (`rustfare.exe --search`) koyar ve yolunu döndürür.
+/// Görev çubuğuna sabitlemeyi kullanıcı yapar: Windows uygulamaların kendini sabitlemesine izin vermez.
+pub fn create_search_shortcut() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("RustFare");
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let icon = data.join("gezgin-ara.ico");
+    std::fs::write(&icon, include_bytes!("../../assets/search.ico")).map_err(|e| e.to_string())?;
+    let programs = known_folder(&FOLDERID_Programs).ok_or("Başlat menüsü klasörü bulunamadı")?;
+    let lnk = programs.join("Gezgin Ara.lnk");
+    create_shortcut_ex(&exe, &lnk, "--search", Some(&icon), Some(SEARCH_APP_ID), "Gezgin Fare ile ara")?;
+    Ok(lnk)
+}
+
+/// Test için: kısayolun bağımsız değişkenleri ve uygulama kimliği.
+#[cfg(test)]
+pub fn shortcut_args_and_app_id(lnk: &Path) -> Option<(String, Option<String>)> {
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::STGM_READ;
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = link.cast().ok()?;
+        let wl = wide(lnk.as_os_str());
+        pf.Load(PCWSTR(wl.as_ptr()), STGM_READ).ok()?;
+        let mut buf = [0u16; 512];
+        link.GetArguments(&mut buf).ok()?;
+        let args = from_wide(&buf);
+        let ps: IPropertyStore = link.cast().ok()?;
+        let v = ps.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let inner = &*v.Anonymous.Anonymous;
+        let id = (inner.vt == VT_LPWSTR).then(|| inner.Anonymous.pwszVal.to_string().unwrap_or_default());
+        Some((args, id))
+    }
+}
+
 /// Bilinen kullanıcı klasörleri.
 pub fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     unsafe {
@@ -1114,7 +1200,13 @@ unsafe extern "system" fn main_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         if cds.dwData == COPYDATA_OPEN && !cds.lpData.is_null() {
             let n = cds.cbData as usize / 2;
             let w = unsafe { std::slice::from_raw_parts(cds.lpData as *const u16, n) };
-            OPEN_REQ.lock().unwrap().push(String::from_utf16_lossy(w).trim_end_matches('\0').to_string());
+            let req = String::from_utf16_lossy(w).trim_end_matches('\0').to_string();
+            if req == SEARCH_REQUEST {
+                // "Gezgin Ara" düğmesi: yalnızca arama penceresi açılır, ana pencere tepside kalır.
+                queue_open_request(&req);
+                return LRESULT(1);
+            }
+            OPEN_REQ.lock().unwrap().push(req);
             unsafe {
                 // Tepside çalışıyorsa pencereyi geri getir.
                 crate::platform::tray::unhide();
@@ -1146,6 +1238,15 @@ unsafe extern "system" fn main_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
 const COPYDATA_OPEN: usize = 0x5246_4F50;
 const MAIN_PROP: &str = "RustFare.MainWindow";
 static OPEN_REQ: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Çalışan Gezgin Fare'ye "arama penceresini aç" isteği (`--search`); bir dosya yolu olamaz.
+pub const SEARCH_REQUEST: &str = "::gezgin-ara";
+
+/// Bu süreçte işlenecek bir açma isteği ekler (ilk açılışta `--search` için) ve arayüzü uyandırır.
+pub fn queue_open_request(req: &str) {
+    OPEN_REQ.lock().unwrap().push(req.to_string());
+    wake();
+}
 
 /// Ana pencereyi işaretler (diğer süreçler bu işaretle bulur).
 static EXIT_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
