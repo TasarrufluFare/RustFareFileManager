@@ -10,6 +10,12 @@
 //!    öndeyken Ctrl+G, pencereyi Gezgin Fare'deki etkin klasöre götürür; istenirse
 //!    pencere açılınca bunu kendiliğinden yapar. (İletişim kutusunun kendisini başka bir
 //!    uygulamayla değiştirmek her programa kod enjekte etmeyi gerektirir; yapılmaz.)
+//! 3. **İletişim kutusu seçim kipi:** Ayar açıkken Aç/Kaydet penceresi öne gelince Gezgin Fare
+//!    seçim kipinde öne gelir; seçilen dosyalar kutunun dosya adı alanına yazılıp "Aç/Kaydet"e
+//!    basılır (`pick_send`, `pick_goto`). Yalnızca pencere mesajları; enjeksiyon yok.
+//! 4. **Windows araması yerine Gezgin Fare:** Öne gelen pencere `SearchHost.exe` sürecine aitse
+//!    yazılmış metin UI Automation ile okunur, Windows araması Esc ile kapatılır ve
+//!    Gezgin Fare arama penceresi açılır (ADR 0004). Küresel klavye kancası kullanılmaz.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -35,16 +41,48 @@ pub struct Config {
     pub dialog_hotkey: bool,
     /// İletişim kutusu açılınca kendiliğinden Gezgin Fare'deki klasöre git.
     pub dialog_auto: bool,
+    /// Windows araması öne gelince kapat ve Gezgin Fare arama penceresini aç.
+    pub search_replace: bool,
+    /// Aç/Kaydet penceresi öne gelince Gezgin Fare'yi seçim kipinde öne getir.
+    pub dialog_pick: bool,
     /// Test kipi: yalnızca bu klasörün altındaki Gezgin pencerelerini yakala.
     pub test_root: Option<PathBuf>,
 }
 
-/// Gezgin penceresinden alınan, Gezgin Fare'de açılacak konum.
+/// İzleyicinin Gezgin Fare'ye ilettiği istek.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Capture {
+    /// Gezgin penceresinden alınan, Gezgin Fare'de açılacak konum.
     Folder { dir: PathBuf, select: Vec<PathBuf> },
     ThisPc,
     Home,
+    /// Windows araması kapatıldı; kullanıcının o ana kadar yazdığı metinle arama penceresini aç.
+    Search(String),
+    /// Bu Aç/Kaydet penceresi (HWND değeri) için seçim kipine gir.
+    Pick(isize),
+}
+
+/// Seçim kipinden iletişim kutusuna gönderilecek sonuç (izleyici iş parçacığında uygulanır).
+enum PickOut {
+    Files(isize, Vec<PathBuf>),
+    Dir(isize, PathBuf),
+}
+static PICK_OUT: Mutex<Vec<PickOut>> = Mutex::new(Vec::new());
+
+/// Seçilen dosyaları `dlg` iletişim kutusuna gönderir: dosya adı alanına yazar ve "Aç/Kaydet"e basar.
+/// Birden çok dosya aynı klasörde olmalıdır (iletişim kutusu `"a" "b"` biçimini klasöre göre çözer).
+pub fn pick_send(dlg: isize, files: Vec<PathBuf>) {
+    PICK_OUT.lock().unwrap().push(PickOut::Files(dlg, files));
+}
+
+/// `dlg` iletişim kutusunu `dir` klasörüne götürür (dosya adı korunur); Kaydet kutuları için.
+pub fn pick_goto(dlg: isize, dir: PathBuf) {
+    PICK_OUT.lock().unwrap().push(PickOut::Dir(dlg, dir));
+}
+
+/// İletişim kutusunun birden çok dosyayı kabul ettiği biçim: `"a.txt" "b.txt"` (yalnızca adlar).
+pub fn dialog_names(files: &[PathBuf]) -> String {
+    files.iter().filter_map(|f| f.file_name()).map(|n| format!("\"{}\"", n.to_string_lossy())).collect::<Vec<_>>().join(" ")
 }
 
 static CFG: Mutex<Option<Config>> = Mutex::new(None);
@@ -72,7 +110,7 @@ fn cfg() -> Config {
 /// Ayarları uygular; gerekiyorsa izleyici iş parçacığını başlatır. Birden çok Gezgin Fare
 /// süreci varsa yalnızca biri izler (adlandırılmış mutex).
 pub fn configure(c: Config, waker: impl Fn() + Send + 'static) {
-    let any = c.capture_explorer || c.dialog_hotkey || c.dialog_auto;
+    let any = c.capture_explorer || c.dialog_hotkey || c.dialog_auto || c.search_replace || c.dialog_pick;
     *CFG.lock().unwrap() = Some(c);
     *WAKER.lock().unwrap() = Some(Box::new(waker));
     if !any || STARTED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -111,8 +149,12 @@ struct State {
     auto_done: HashSet<isize>,
     /// Kendiliğinden geçiş için bekleyen iletişim kutusu (pencere, zaman)
     auto_due: Option<(HWND, Instant)>,
-    /// Geçişten sonra dosya adı kutusuna geri yazılacak metin
-    restore: Option<(HWND, String, Instant)>,
+    /// Geçişten sonra dosya adı kutusuna yazılacak metin; `true` ise ardından "Aç/Kaydet"e basılır.
+    restore: Option<(HWND, String, Instant, bool)>,
+    /// Seçim kipi istenmiş iletişim kutuları (her kutu için bir kez).
+    pick_done: HashSet<isize>,
+    /// Son Windows araması yakalama anı: Esc ile kapanırken gelen tekrar olayları yok sayılır.
+    last_search: Option<Instant>,
     /// Gezgin'de bırakılmasına karar verilen pencereler (Denetim Masası, test kökü dışı…).
     /// Yeniden gösterilince gelen "gösterildi" olayı onları tekrar yakalamasın.
     released: HashSet<isize>,
@@ -125,6 +167,8 @@ thread_local! {
         auto_done: HashSet::new(),
         auto_due: None,
         restore: None,
+        pick_done: HashSet::new(),
+        last_search: None,
         released: HashSet::new(),
     });
 }
@@ -181,7 +225,19 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
 }
 
 unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
+    if c.search_replace && process_name(hwnd).eq_ignore_ascii_case("SearchHost.exe") {
+        unsafe { on_windows_search() };
+        return;
+    }
     let is_dialog = class == "#32770" && unsafe { find_filename_edit(hwnd).is_some() };
+    if is_dialog && c.dialog_pick {
+        let first = STATE.with(|s| s.borrow_mut().pick_done.insert(hwnd.0 as isize));
+        if first {
+            CAPTURES.lock().unwrap().push(Capture::Pick(hwnd.0 as isize));
+            crate::platform::tray::show_main();
+            wake();
+        }
+    }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         // Kısayol yalnızca bir dosya iletişim kutusu öndeyken kayıtlıdır.
@@ -195,13 +251,108 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
             if c.dialog_hotkey && s.hotkey_dlg.is_none() && unsafe { RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_NOREPEAT, 'G' as u32) }.is_ok() {
                 s.hotkey_dlg = Some(hwnd);
             }
-            if c.dialog_auto && !s.auto_done.contains(&(hwnd.0 as isize)) {
+            if c.dialog_auto && !c.dialog_pick && !s.auto_done.contains(&(hwnd.0 as isize)) {
                 s.auto_done.insert(hwnd.0 as isize);
                 // İletişim kutusu ilk klasörünü yükledikten sonra geç.
                 s.auto_due = Some((hwnd, Instant::now() + Duration::from_millis(350)));
             }
         }
     });
+}
+
+/// Windows araması öne geldi: yazılmış metni al, aramayı kapat, Gezgin Fare'ye ilet.
+unsafe fn on_windows_search() {
+    // Esc ile kapanırken arama birkaç kez daha öne gelebilir: kısa sürede bir kez işle.
+    let fresh = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let fresh = s.last_search.is_none_or(|t| t.elapsed() > Duration::from_millis(800));
+        if fresh {
+            s.last_search = Some(Instant::now());
+        }
+        fresh
+    });
+    if !fresh {
+        return;
+    }
+    let text = unsafe { uia_focused_text() };
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+        keybd_event(0x1B, 0, Default::default(), 0); // VK_ESCAPE
+        keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
+    }
+    CAPTURES.lock().unwrap().push(Capture::Search(text));
+    wake();
+}
+
+/// Pencerenin sahibi olan sürecin dosya adı (ör. `SearchHost.exe`); okunamazsa boş.
+fn process_name(h: HWND) -> String {
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    let Ok(p) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return String::new() };
+    let mut buf = [0u16; 512];
+    let mut n = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n) }.is_ok();
+    unsafe {
+        let _ = CloseHandle(p);
+    }
+    if !ok {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..n as usize]).rsplit('\\').next().unwrap_or("").to_string()
+}
+
+/// Klavye odağındaki denetimin metni (UI Automation "Value"); Windows arama kutusuna yazılanı okur.
+unsafe fn uia_focused_text() -> String {
+    use windows::Win32::System::Variant::VT_BSTR;
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_ValueValuePropertyId};
+    unsafe {
+        let Ok(a) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return String::new() };
+        let Ok(v) = a.GetFocusedElement().and_then(|e| e.GetCurrentPropertyValue(UIA_ValueValuePropertyId)) else { return String::new() };
+        let inner = &*v.Anonymous.Anonymous;
+        if inner.vt != VT_BSTR {
+            return String::new();
+        }
+        inner.Anonymous.bstrVal.to_string().trim().to_string()
+    }
+}
+
+/// Seçim kipinin sonucunu iletişim kutusuna uygular (izleyici iş parçacığında).
+unsafe fn apply_pick(out: PickOut) {
+    unsafe {
+        match out {
+            PickOut::Dir(dlg, dir) => {
+                let dlg = HWND(dlg as *mut _);
+                if IsWindow(Some(dlg)).as_bool() {
+                    dialog_goto(dlg, &dir);
+                    let _ = SetForegroundWindow(dlg);
+                }
+            }
+            PickOut::Files(dlg, files) => {
+                let dlg = HWND(dlg as *mut _);
+                if !IsWindow(Some(dlg)).as_bool() {
+                    return;
+                }
+                let Some(edit) = find_filename_edit(dlg) else { return };
+                match files.as_slice() {
+                    [] => {}
+                    [one] => {
+                        let w = wide(one.as_os_str());
+                        SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(w.as_ptr() as isize)));
+                        let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(1 /* IDOK */), LPARAM(0));
+                    }
+                    many => {
+                        // Önce klasöre geç, sonra adları yazıp onayla (dialog_goto'nun geri yazma adımı).
+                        let Some(dir) = many[0].parent() else { return };
+                        dialog_goto(dlg, dir);
+                        let names = dialog_names(many);
+                        STATE.with(|s| s.borrow_mut().restore = Some((edit, names, Instant::now() + Duration::from_millis(250), true)));
+                    }
+                }
+                let _ = SetForegroundWindow(dlg);
+            }
+        }
+    }
 }
 
 /// Pencereyi Gezgin'de bırak: bir daha yakalanmasın diye işaretle ve geri göster.
@@ -238,15 +389,26 @@ unsafe extern "system" fn on_timer(_h: HWND, _m: u32, _id: usize, _t: u32) {
         let rest = STATE.with(|s| {
             let mut s = s.borrow_mut();
             match &s.restore {
-                Some((_, _, t)) if Instant::now() >= *t => s.restore.take(),
+                Some((_, _, t, _)) if Instant::now() >= *t => s.restore.take(),
                 _ => None,
             }
         });
-        if let Some((edit, text, _)) = rest {
+        if let Some((edit, text, _, press_ok)) = rest {
             if IsWindow(Some(edit)).as_bool() {
                 let w = wide(&text);
                 SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(w.as_ptr() as isize)));
+                if press_ok {
+                    let dlg = GetAncestor(edit, GA_ROOT);
+                    if !dlg.0.is_null() {
+                        let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(1 /* IDOK */), LPARAM(0));
+                    }
+                }
             }
+        }
+        // Seçim kipinden gelen sonuçlar
+        let outs = std::mem::take(&mut *PICK_OUT.lock().unwrap());
+        for o in outs {
+            apply_pick(o);
         }
         // Gizlenmiş Gezgin pencereleri
         let pending = STATE.with(|s| std::mem::take(&mut s.borrow_mut().pending));
@@ -423,6 +585,18 @@ pub(crate) unsafe fn dialog_goto(dlg: HWND, dir: &Path) {
         let w = wide(dir.as_os_str());
         SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(w.as_ptr() as isize)));
         let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(1 /* IDOK */), LPARAM(0));
-        STATE.with(|s| s.borrow_mut().restore = Some((edit, old, Instant::now() + Duration::from_millis(250))));
+        STATE.with(|s| s.borrow_mut().restore = Some((edit, old, Instant::now() + Duration::from_millis(250), false)));
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::dialog_names;
+    use std::path::PathBuf;
+
+    #[test]
+    fn dialog_names_quotes_file_names_only() {
+        let f = [PathBuf::from(r"C:\a\x y.txt"), PathBuf::from(r"C:\a\Ödev.pdf")];
+        assert_eq!(dialog_names(&f), r#""x y.txt" "Ödev.pdf""#);
     }
 }

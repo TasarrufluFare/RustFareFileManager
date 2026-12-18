@@ -147,6 +147,15 @@ pub struct Settings {
     pub dialog_hotkey: bool,
     /// Dosya iletişim kutusu açılınca kendiliğinden Gezgin Fare'deki klasöre git.
     pub dialog_auto: bool,
+    /// Windows araması (Win+S, görev çubuğu) yerine Gezgin Fare arama penceresini aç (ADR 0004).
+    pub search_replace: bool,
+    /// Arama penceresi ekranın üst ortasında açılsın (false: görev çubuğunun üstünde).
+    pub search_popup_top: bool,
+    /// Aç/Kaydet pencereleri açılınca dosyayı Gezgin Fare'de seç (seçim kipi).
+    pub dialog_pick: bool,
+    /// `search_replace` açılmadan önceki görev çubuğu arama görünümü (kapatınca geri yüklenir).
+    /// `Some(None)`: değer yoktu.
+    pub taskbar_search_prev: Option<Option<u32>>,
     /// Pencerenin normal (büyütülmemiş) dış dikdörtgeni ve büyütülmüş olup olmadığı.
     pub window_rect: Option<[i32; 4]>,
     pub window_max: bool,
@@ -310,6 +319,10 @@ impl Default for Settings {
             capture_explorer: true,
             dialog_hotkey: true,
             dialog_auto: false,
+            search_replace: false,
+            search_popup_top: false,
+            dialog_pick: false,
+            taskbar_search_prev: None,
             window_rect: None,
             window_max: false,
             colors: crate::gui::colors::Colors { tint_strength: 0.35, ..Default::default() },
@@ -2748,6 +2761,8 @@ impl App {
             capture_explorer: capture,
             dialog_hotkey: self.settings.dialog_hotkey,
             dialog_auto: self.settings.dialog_auto,
+            search_replace: self.settings.search_replace,
+            dialog_pick: self.settings.dialog_pick,
             test_root,
         };
         if self.watch_cfg.as_ref() != Some(&cfg) {
@@ -2781,6 +2796,7 @@ impl App {
                 }
                 crate::platform::shellwatch::Capture::ThisPc => self.new_tab(Loc::ThisPc),
                 crate::platform::shellwatch::Capture::Home => self.new_tab(Loc::Home),
+                crate::platform::shellwatch::Capture::Search(_) | crate::platform::shellwatch::Capture::Pick(_) => {}
             }
         }
         win::bring_main_to_front();
