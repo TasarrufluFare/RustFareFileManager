@@ -374,7 +374,6 @@ impl App {
                 let h = win::find_own_window(TITLE);
                 if h != 0 {
                     win::style_popup_window(h, backdrop.dwm_value(), dark);
-                    crate::platform::shellwatch::set_search_popup_hwnd(h);
                     p.styled = true;
                 }
             }
