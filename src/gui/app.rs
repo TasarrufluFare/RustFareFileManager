@@ -740,6 +740,8 @@ pub struct App {
     pub ctx: egui::Context,
     /// Açık Gezgin Fare arama penceresi (Windows araması yerine; ADR 0004).
     pub search_popup: Option<crate::gui::search_popup::SearchPopup>,
+    /// İletişim kutusu seçim kipi: (Aç/Kaydet penceresi, seçimden önce tepsideydi mi). ADR 0004.
+    pub pick: Option<(isize, bool)>,
     pub hwnd_set: bool,
     pub last_title: String,
     pub settings_open: bool,
@@ -841,6 +843,7 @@ impl App {
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
             search_popup: None,
+            pick: None,
             hwnd_set: false,
             last_title: String::new(),
             settings_open: false,
@@ -1532,6 +1535,19 @@ impl App {
     }
 
     pub fn open_entry(&mut self, path: &Path, new_tab: bool) {
+        // Seçim kipi: dosya açmak yerine Aç/Kaydet penceresine gönder (klasörler normal açılır).
+        if let Some((dlg, _)) = self.pick {
+            if !path.is_dir() {
+                let sel = self.tab().selected_paths();
+                let parent = path.parent();
+                let mut files: Vec<PathBuf> = if sel.iter().any(|p| p == path) { sel } else { vec![path.to_path_buf()] };
+                // İletişim kutusu birden çok dosyayı yalnızca aynı klasörden kabul eder.
+                files.retain(|f| !f.is_dir() && f.parent() == parent);
+                crate::platform::shellwatch::pick_send(dlg, files);
+                self.end_pick(false);
+                return;
+            }
+        }
         // Sanal kabuk öğesi mi?
         let virt = self.tab().items.iter().find(|e| e.virt && e.path == path).cloned();
         if let Some(e) = virt {
@@ -1555,6 +1571,53 @@ impl App {
             }
         } else {
             crate::platform::launch::open_files(vec![path.to_path_buf()], self.settings.sort_key, self.settings.sort_asc);
+        }
+    }
+
+    /// Seçim kipi şeridi: ne yapılacağını söyler; "Bu klasörü seç" ve "İptal" düğmeleri (Esc = iptal).
+    fn show_pick_banner(&mut self, ctx: &egui::Context) {
+        let Some((dlg, _)) = self.pick else { return };
+        if !win::window_exists(dlg) {
+            // Kullanıcı iletişim kutusunu kendisi kapattı ya da onayladı.
+            self.end_pick(false);
+            return;
+        }
+        let dir = self.tab().dir().map(|d| d.to_path_buf());
+        let mut done = None;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            done = Some(true);
+        }
+        let fill = self.settings.area_fill(crate::gui::colors::Area::Popup, self.theme_dark());
+        egui::TopBottomPanel::bottom("pick-banner").frame(egui::Frame::new().fill(fill).inner_margin(8.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Seçim kipi:");
+                ui.label("Aç/Kaydet penceresine göndermek için dosyayı çift tıklayın ya da Enter'a basın.");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("İptal (Esc)").clicked() {
+                        done = Some(true);
+                    }
+                    if ui.add_enabled(dir.is_some(), egui::Button::new("Bu klasörü seç")).on_hover_text("Kaydet için: pencereyi bu klasöre götürür, dosya adı korunur").clicked() {
+                        if let Some(d) = dir.clone() {
+                            crate::platform::shellwatch::pick_goto(dlg, d);
+                        }
+                        done = Some(false);
+                    }
+                });
+            });
+        });
+        if let Some(cancel) = done {
+            self.end_pick(cancel);
+        }
+    }
+
+    /// Seçim kipinden çıkar. İptalde iletişim kutusu öne getirilir; Gezgin Fare tepsideydiyse geri döner.
+    fn end_pick(&mut self, cancel: bool) {
+        let Some((dlg, was_hidden)) = self.pick.take() else { return };
+        if cancel {
+            win::bring_to_front(dlg);
+        }
+        if was_hidden {
+            crate::platform::tray::hide_main();
         }
     }
 
@@ -2803,7 +2866,11 @@ impl App {
                     self.open_search_popup(text);
                     return;
                 }
-                crate::platform::shellwatch::Capture::Pick(_) => {}
+                crate::platform::shellwatch::Capture::Pick { dlg, was_hidden } => {
+                    self.pick = Some((dlg, was_hidden));
+                    // show_main zaten öne getirdi; ek "öne getir" denemeleri gerekmez.
+                    return;
+                }
             }
         }
         win::bring_main_to_front();
@@ -3093,6 +3160,7 @@ impl eframe::App for App {
 
         self.text_focus = self.text_focus_now;
         self.text_focus_now = false;
+        self.show_pick_banner(ctx);
         self.handle_keys(ctx);
         self.apply_actions();
 

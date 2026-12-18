@@ -2158,3 +2158,8 @@ pub fn work_area_at_cursor() -> [i32; 4] {
         [0, 0, 1920, 1040]
     }
 }
+
+/// `hwnd` hâlâ var olan bir pencere mi (başka süreçlerin pencereleri için de).
+pub fn window_exists(hwnd: isize) -> bool {
+    unsafe { IsWindow(Some(HWND(hwnd as *mut c_void))).as_bool() }
+}

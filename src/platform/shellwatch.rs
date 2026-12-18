@@ -58,8 +58,9 @@ pub enum Capture {
     Home,
     /// Windows araması kapatıldı; kullanıcının o ana kadar yazdığı metinle arama penceresini aç.
     Search(String),
-    /// Bu Aç/Kaydet penceresi (HWND değeri) için seçim kipine gir.
-    Pick(isize),
+    /// Bu Aç/Kaydet penceresi (`dlg`, HWND değeri) için seçim kipine gir. `was_hidden`: Gezgin Fare
+    /// o an tepsideydi; seçim bitince tepsiye geri döner.
+    Pick { dlg: isize, was_hidden: bool },
 }
 
 /// Seçim kipinden iletişim kutusuna gönderilecek sonuç (izleyici iş parçacığında uygulanır).
@@ -233,7 +234,8 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
     if is_dialog && c.dialog_pick {
         let first = STATE.with(|s| s.borrow_mut().pick_done.insert(hwnd.0 as isize));
         if first {
-            CAPTURES.lock().unwrap().push(Capture::Pick(hwnd.0 as isize));
+            let was_hidden = !crate::platform::tray::main_visible();
+            CAPTURES.lock().unwrap().push(Capture::Pick { dlg: hwnd.0 as isize, was_hidden });
             crate::platform::tray::show_main();
             wake();
         }
