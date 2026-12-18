@@ -35,4 +35,7 @@ görünüyor; ayrıca pencere kapanırken pikseller ekrana saçılan minik bir p
   hareketinde işliyordu.
 - Düzeltme: Esc yalnızca arama öndeyken ve 700 ms içinde bir kez; pencere ilk 1 sn Esc'i yok sayar; açıkken girdi en geç
   250 ms'de işlenir.
+- İkinci tanı turu: Windows araması üzerinden açılınca egui ikinci pencerenin odağını hiç "true" bildirmiyordu; "2 sn'de
+  odak yoksa kapan" kuralı her açılışı 2 sn sonra kapatıyordu (kullanıcı tıklasa da). Odak artık `GetForegroundWindow`
+  ile okunur; vazgeçip kapanma yok: odak hiç alınamadıysa kullanıcı başka bir pencereye geçince kapanır.
 

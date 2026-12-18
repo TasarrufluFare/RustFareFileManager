@@ -160,6 +160,9 @@ pub struct SearchPopup {
     /// Açılış anı: ilk anlarda odak kaybı (Windows araması kapanırken odağı başka pencereye verir)
     /// kapatma sebebi sayılmaz.
     opened_at: Option<Instant>,
+    /// Odak hiç alınamadıysa, beklemeye başlandığında öndeki pencere: kullanıcı başka bir pencereye
+    /// geçerse (bu değişirse) kapanılır.
+    unfocused_fg: Option<isize>,
     /// Son kurulan listeler ve onları belirleyen anahtar: liste her karede değil, değişince kurulur.
     cache: Option<(String, Arc<Lists>)>,
     tex: HashMap<PathBuf, TextureHandle>,
@@ -236,6 +239,7 @@ impl App {
         p.frames = 0;
         p.styled = false;
         p.opened_at = Some(Instant::now());
+        p.unfocused_fg = None;
         p.cache = None;
         restart(p, &self.ctx);
         let _ = apps();
@@ -515,8 +519,6 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 const FOCUS_GRACE: Duration = Duration::from_millis(800);
 /// Açılıştan sonra Esc'in yok sayıldığı süre (bkz. `ui`).
 const ESC_GRACE: Duration = Duration::from_millis(1000);
-/// Bu süre içinde hiç odak alınamazsa pencere kapanır (her şeyin üstünde takılı kalmasın).
-const FOCUS_GIVE_UP: Duration = Duration::from_secs(2);
 
 fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashSet<PathBuf>) -> Option<Action> {
     // Kapanma kararı verilse de bu kare tam çizilir: kapanış animasyonu ekrandaki görüntüyü kullanır,
@@ -526,25 +528,29 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     let age = p.opened_at.map_or(Duration::ZERO, |t| t.elapsed());
     // Açıkken girdi gecikmeden işlensin (tepsideyken çizim döngüsü kendiliğinden uyanmaz).
     ctx.request_repaint_after(Duration::from_millis(250));
-    // İlk karelerde odak bilgisi ana pencereden gelir; güvenilmez.
-    let focused = if p.frames <= 2 { None } else { ctx.input(|i| i.viewport().focused) };
-    if focused == Some(true) {
+    // Odak doğrudan Windows'tan okunur: egui'nin ikinci pencere için bildirdiği odak, pencere Windows
+    // araması üzerinden açılınca hiç "true" olmuyordu (tanı günlüğü: her açılış 2 sn sonra kapanıyordu).
+    let me = win::find_own_window(TITLE);
+    let fg = win::foreground_window();
+    let fg_search = crate::platform::shellwatch::foreground_is_windows_search();
+    if me != 0 && fg == me {
         if age >= FOCUS_GRACE {
             p.focused_once = true;
         }
-    } else if p.focused_once && crate::platform::shellwatch::foreground_is_windows_search() {
-        // Odağı Windows araması aldı (görev çubuğu düğmesinin üzerine gelince açılan önizleme ya da
-        // düğmeye basış): kapanma; izleyici aramayı kapatıp bu pencereyi yeniden öne getirir.
-        win::bring_to_front(win::find_own_window(TITLE));
+    } else if fg_search || age < FOCUS_GRACE {
+        // Yeni açıldı ya da odağı Windows araması aldı (görev çubuğu düğmesinin üzerine gelme/basma):
+        // kapanma; öne getirmeyi dene (izleyici Windows aramasını kapatır).
+        win::bring_to_front(me);
         ctx.request_repaint_after(Duration::from_millis(50));
     } else if p.focused_once {
         early = Some(Action::Close);
-    } else if age < FOCUS_GIVE_UP {
-        // Odak yok ya da çalındı: yeniden öne getir.
-        win::bring_to_front(win::find_own_window(TITLE));
-        ctx.request_repaint_after(Duration::from_millis(50));
     } else {
-        early = Some(Action::Close);
+        // Windows ön plan kilidi öne getirmeyi reddetti: pencere görünür, kullanıcı tıklayınca odak alır.
+        // O zamana kadar açık kal; kullanıcı başka bir pencereye geçerse kapan.
+        let waiting_on = *p.unfocused_fg.get_or_insert(fg);
+        if fg != waiting_on {
+            early = Some(Action::Close);
+        }
     }
     if age < FOCUS_GRACE {
         ctx.request_repaint_after(Duration::from_millis(50));

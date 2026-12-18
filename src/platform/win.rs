@@ -2300,3 +2300,8 @@ pub fn enable_per_pixel_alpha(hwnd: isize) {
         let _ = DeleteObject(region.into());
     }
 }
+
+/// Şu an öndeki (klavye odağındaki) üst düzey pencere.
+pub fn foreground_window() -> isize {
+    unsafe { GetForegroundWindow().0 as isize }
+}
