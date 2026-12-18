@@ -9,7 +9,7 @@ use crate::app::{Action, App, DragPaths, Loc, ViewMode, COLS, COL_NAMES};
 use crate::engine::fsops::{self, Entry, SortKey};
 use crate::icons::IconKey;
 use crate::ui::{drop_mode, g};
-use crate::win;
+use crate::platform::win;
 
 pub const STATUS_COL: usize = 100;
 
@@ -288,7 +288,7 @@ impl App {
                     if done { "Aramanızla eşleşen öğe yok." } else { "Aranıyor…" }
                 } else {
                     match &self.tabs[a].loc {
-                        Loc::Shell(p, _) if p == crate::win::NETWORK_PARSE => {
+                        Loc::Shell(p, _) if p == crate::platform::win::NETWORK_PARSE => {
                             "Ağda cihaz bulunamadı. Ağ bulma kapalı olabilir (Ayarlar > Ağ ve İnternet > Gelişmiş paylaşım)."
                         }
                         _ => "Bu klasör boş.",

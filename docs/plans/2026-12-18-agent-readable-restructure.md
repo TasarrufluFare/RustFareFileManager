@@ -84,9 +84,9 @@
 - Modify: `src/win_tests.rs` line 10 `use crate::{fsops, jobs, win};` → `use crate::engine::{fsops, jobs}; use crate::platform::win;`
 - Modify: paths `crate::(win|tray|shellwatch|jumplist|launch)\b` → `crate::platform::\1`
 
-- [ ] `git mv`, sed, hand-fix the grouped import.
-- [ ] Verify: `cargo build`, `cargo test` = baseline.
-- [ ] Commit: `refactor: move Windows shell integration into src/platform`
+- [x] `git mv`, sed, hand-fix the grouped import.
+- [x] Verify: `cargo build`, `cargo test` = baseline.
+- [x] Commit: `refactor: move Windows shell integration into src/platform`
 
 ### Task 5: `src/gui/` and final checks
 

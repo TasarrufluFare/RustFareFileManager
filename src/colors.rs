@@ -266,7 +266,7 @@ impl Settings {
         // kalması için panel renginin en az bu kadarı korunur (dosya alanında daha fazla).
         if self.readability && self.transparent() {
             // Windows 10'da bulanık arka plan yok: arkadaki içerik net görünür, bu yüzden taban yüksek.
-            let blur = crate::win::supports_backdrop();
+            let blur = crate::platform::win::supports_backdrop();
             alpha = alpha.max(match (a == Area::Content, blur) {
                 (true, true) => 0.75,
                 (false, true) => 0.55,

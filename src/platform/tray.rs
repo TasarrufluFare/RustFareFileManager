@@ -16,7 +16,7 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::win::{from_wide, wide};
+use crate::platform::win::{from_wide, wide};
 
 /// Süreç `--background` ile (oturum açılışında) başlatıldı.
 pub static STARTED_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
@@ -127,7 +127,7 @@ pub fn start_hidden(hwnd: isize) {
         let h = HWND(hwnd as *mut _);
         let t0 = std::time::Instant::now();
         while HIDDEN.load(Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(2) {
-            crate::win::cloak(hwnd, true);
+            crate::platform::win::cloak(hwnd, true);
             if set_tray_style(h, true) {
                 unsafe {
                     let _ = ShowWindow(h, SW_HIDE);
@@ -144,14 +144,14 @@ pub fn start_hidden(hwnd: isize) {
 
 /// Tepsideki pencereyi geri getirir (göstermez/öne getirmez). Tepsideyse true.
 pub fn unhide() -> bool {
-    let h = crate::win::main_hwnd_pub();
+    let h = crate::platform::win::main_hwnd_pub();
     if h.0.is_null() || !HIDDEN.swap(false, Ordering::SeqCst) {
         return false;
     }
     unsafe {
         let _ = ShowWindow(h, SW_HIDE);
         set_tray_style(h, false);
-        crate::win::cloak(h.0 as isize, false);
+        crate::platform::win::cloak(h.0 as isize, false);
         let _ = ShowWindow(h, SW_SHOW);
     }
     true
@@ -159,7 +159,7 @@ pub fn unhide() -> bool {
 
 /// Tepsideki ana pencereyi gösterir ve öne getirir (başka iş parçacıklarından da çağrılabilir).
 pub fn show_main() {
-    let h = crate::win::main_hwnd_pub();
+    let h = crate::platform::win::main_hwnd_pub();
     if h.0.is_null() {
         return;
     }
@@ -169,18 +169,18 @@ pub fn show_main() {
             let _ = ShowWindow(h, SW_SHOW);
         }
     }
-    crate::win::bring_main_to_front();
-    crate::win::wake_pub();
+    crate::platform::win::bring_main_to_front();
+    crate::platform::win::wake_pub();
 }
 
 /// Pencereyi tepsiye indirir (görünmez, görev çubuğunda yok, olay döngüsü uyur).
 pub fn hide_main() {
-    let h = crate::win::main_hwnd_pub();
+    let h = crate::platform::win::main_hwnd_pub();
     if h.0.is_null() {
         return;
     }
     HIDDEN.store(true, Ordering::SeqCst);
-    crate::win::cloak(h.0 as isize, true);
+    crate::platform::win::cloak(h.0 as isize, true);
     set_tray_style(h, true);
     unsafe {
         // Görev çubuğu düğmesi stil değişince ancak gizle-göster ile kalkar (pencere zaten görünmez).
@@ -191,7 +191,7 @@ pub fn hide_main() {
 }
 
 pub fn main_visible() -> bool {
-    let h = crate::win::main_hwnd_pub();
+    let h = crate::platform::win::main_hwnd_pub();
     !h.0.is_null() && !HIDDEN.load(Ordering::SeqCst) && unsafe { IsWindowVisible(h).as_bool() }
 }
 
@@ -199,7 +199,7 @@ pub fn main_visible() -> bool {
 pub fn request_exit() {
     FORCE_EXIT.store(true, Ordering::SeqCst);
     if main_visible() {
-        let h = crate::win::main_hwnd_pub();
+        let h = crate::platform::win::main_hwnd_pub();
         unsafe {
             let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -377,7 +377,7 @@ mod tests {
         super::set_autostart(None).unwrap();
         assert!(super::autostart_exe().is_none());
         super::set_autostart(None).unwrap(); // olmayan değeri silmek hata değil
-        crate::win::reg_delete_tree("Software", "RustFare_TestRun");
+        crate::platform::win::reg_delete_tree("Software", "RustFare_TestRun");
         unsafe { std::env::remove_var("RUSTFARE_RUN_KEY") };
     }
 }

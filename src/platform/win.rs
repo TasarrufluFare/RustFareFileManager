@@ -1105,7 +1105,7 @@ unsafe extern "system" fn main_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         }
     }
     if msg != 0 && msg == EXIT_MSG.load(std::sync::atomic::Ordering::Relaxed) {
-        crate::tray::request_exit();
+        crate::platform::tray::request_exit();
         return LRESULT(0);
     }
     if msg == WM_COPYDATA {
@@ -1117,7 +1117,7 @@ unsafe extern "system" fn main_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             OPEN_REQ.lock().unwrap().push(String::from_utf16_lossy(w).trim_end_matches('\0').to_string());
             unsafe {
                 // Tepside çalışıyorsa pencereyi geri getir.
-                crate::tray::unhide();
+                crate::platform::tray::unhide();
                 if !IsWindowVisible(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_SHOW);
                 }

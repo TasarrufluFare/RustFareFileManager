@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::fsops::{self, Conflict, Entry, SearchHandle, SortKey, TransferMode};
 use crate::icons::IconCache;
 use crate::engine::jobs::{self, Jobs, RedoKind, UndoAction};
-use crate::win;
+use crate::platform::win;
 
 // ---------------------------------------------------------------------------
 // Ayarlar
@@ -162,7 +162,7 @@ impl Settings {
     /// Okunabilirlik koruması: saydam paneller bulanık ve tema renginde bir
     /// arka plan (Akrilik) olmadan çıplak masaüstünün üzerinde gösterilmez.
     pub fn effective_backdrop(&self) -> Backdrop {
-        if !crate::win::supports_backdrop() {
+        if !crate::platform::win::supports_backdrop() {
             return Backdrop::None;
         }
         if self.readability && self.backdrop == Backdrop::None && self.panel_opacity < 0.999 {
@@ -693,7 +693,7 @@ pub struct App {
     /// Windows "atlama listelerinde son öğeleri göster" ayarı kapalı olduğundan klasörler eklenemedi
     pub jump_blocked: Arc<AtomicBool>,
     /// Kabuk izleyici: son uygulanan yapılandırma ve varsayılan FM denetim zamanı
-    pub watch_cfg: Option<crate::shellwatch::Config>,
+    pub watch_cfg: Option<crate::platform::shellwatch::Config>,
     pub fm_check: Option<(Instant, bool)>,
     /// Yakalanan Gezgin penceresinden sonra pencereyi öne getirme denemeleri (Gezgin penceresi
     /// kapanırken etkinlik ona geri dönebilir; birkaç kez yinelenir).
@@ -888,10 +888,10 @@ impl App {
                     win::mark_main_window(w.hwnd.get());
                     win::install_key_hook(w.hwnd.get());
                     app.hwnd_set = true;
-                    if crate::tray::STARTED_IN_BACKGROUND.load(std::sync::atomic::Ordering::SeqCst) {
+                    if crate::platform::tray::STARTED_IN_BACKGROUND.load(std::sync::atomic::Ordering::SeqCst) {
                         // eframe ilk kareden sonra pencereyi gösterir, yerleşim düzeltmesi de
                         // yeniden gösterebilir: kısa bir süre görünmez tutup gizli kal.
-                        crate::tray::start_hidden(w.hwnd.get());
+                        crate::platform::tray::start_hidden(w.hwnd.get());
                         app.fade_pending = false;
                     }
                 }
@@ -1538,7 +1538,7 @@ impl App {
                 self.navigate(Loc::Dir(path.to_path_buf()));
             }
         } else {
-            crate::launch::open_files(vec![path.to_path_buf()], self.settings.sort_key, self.settings.sort_asc);
+            crate::platform::launch::open_files(vec![path.to_path_buf()], self.settings.sort_key, self.settings.sort_asc);
         }
     }
 
@@ -1893,7 +1893,7 @@ impl App {
                     let f = files.remove(pos);
                     files.insert(0, f);
                 }
-                crate::launch::open_files(files, self.settings.sort_key, self.settings.sort_asc);
+                crate::platform::launch::open_files(files, self.settings.sort_key, self.settings.sort_asc);
                 for f in sel.iter().filter(|e| !e.is_dir && e.virt) {
                     if let Err(e) = win::open(&f.path) {
                         self.error(format!("Açılamadı: {e}"));
@@ -2699,15 +2699,15 @@ impl App {
         if self.tray_check.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.tray_check = Some(Instant::now());
             let exe = std::env::current_exe().ok();
-            let autostart = exe.as_deref().is_some_and(crate::tray::autostart_enabled_for);
-            self.background_mode = autostart || crate::tray::STARTED_IN_BACKGROUND.load(std::sync::atomic::Ordering::SeqCst);
+            let autostart = exe.as_deref().is_some_and(crate::platform::tray::autostart_enabled_for);
+            self.background_mode = autostart || crate::platform::tray::STARTED_IN_BACKGROUND.load(std::sync::atomic::Ordering::SeqCst);
             // Ölçüm kipinde tepsiye simge ekleme (test örnekleri kullanıcının tepsisini kirletmesin).
-            crate::tray::set_tray(self.background_mode && (!bench || std::env::var("RUSTFARE_TRAY_TEST").is_ok()));
+            crate::platform::tray::set_tray(self.background_mode && (!bench || std::env::var("RUSTFARE_TRAY_TEST").is_ok()));
         }
         // Pencere kapatılınca: arka plan kipindeyse çıkma, tepside gizlen.
         if ctx.input(|i| i.viewport().close_requested())
             && self.background_mode
-            && !crate::tray::FORCE_EXIT.load(std::sync::atomic::Ordering::SeqCst)
+            && !crate::platform::tray::FORCE_EXIT.load(std::sync::atomic::Ordering::SeqCst)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // Gizliyken çizim döngüsü durur: ayarları şimdi kaydet.
@@ -2715,7 +2715,7 @@ impl App {
                 eframe::App::save(self, st);
                 st.flush();
             }
-            crate::tray::hide_main();
+            crate::platform::tray::hide_main();
         }
     }
 
@@ -2744,7 +2744,7 @@ impl App {
             return;
         }
         let capture = test_root.is_some() || (self.settings.capture_explorer && self.is_default_fm());
-        let cfg = crate::shellwatch::Config {
+        let cfg = crate::platform::shellwatch::Config {
             capture_explorer: capture,
             dialog_hotkey: self.settings.dialog_hotkey,
             dialog_auto: self.settings.dialog_auto,
@@ -2752,11 +2752,11 @@ impl App {
         };
         if self.watch_cfg.as_ref() != Some(&cfg) {
             let ctx = self.ctx.clone();
-            crate::shellwatch::configure(cfg.clone(), move || ctx.request_repaint());
+            crate::platform::shellwatch::configure(cfg.clone(), move || ctx.request_repaint());
             self.watch_cfg = Some(cfg);
         }
         let dir = self.tab().dir().map(|p| p.to_path_buf());
-        crate::shellwatch::set_current_folder(dir.as_deref());
+        crate::platform::shellwatch::set_current_folder(dir.as_deref());
         if !self.front_retry.is_empty() {
             let now = Instant::now();
             if self.front_retry.first().is_some_and(|t| now >= *t) {
@@ -2765,13 +2765,13 @@ impl App {
             }
             self.ctx.request_repaint_after(Duration::from_millis(100));
         }
-        let caps = crate::shellwatch::take_captures();
+        let caps = crate::platform::shellwatch::take_captures();
         if caps.is_empty() {
             return;
         }
         for c in caps {
             match c {
-                crate::shellwatch::Capture::Folder { dir, select } => {
+                crate::platform::shellwatch::Capture::Folder { dir, select } => {
                     if !dir.is_dir() {
                         continue;
                     }
@@ -2779,8 +2779,8 @@ impl App {
                     let a = self.active;
                     self.tabs[a].pending_select = select;
                 }
-                crate::shellwatch::Capture::ThisPc => self.new_tab(Loc::ThisPc),
-                crate::shellwatch::Capture::Home => self.new_tab(Loc::Home),
+                crate::platform::shellwatch::Capture::ThisPc => self.new_tab(Loc::ThisPc),
+                crate::platform::shellwatch::Capture::Home => self.new_tab(Loc::Home),
             }
         }
         win::bring_main_to_front();
@@ -2827,7 +2827,7 @@ impl App {
         }
         // Ölçüm/test kipinde yalnızca test kimliğiyle çalış (kullanıcının listesine dokunma).
         let bench = std::env::var("RUSTFARE_BENCH_LOG").is_ok();
-        if bench && crate::jumplist::test_app_id().is_none() {
+        if bench && crate::platform::jumplist::test_app_id().is_none() {
             return;
         }
         // Açılıştan 3 sn sonra başla; sonra en fazla 10 sn'de bir.
@@ -2854,7 +2854,7 @@ impl App {
             let keep = |p: &PathBuf| p.to_string_lossy().starts_with("\\\\") || p.is_dir();
             let pinned: Vec<PathBuf> = pinned.into_iter().filter(keep).collect();
             let frequent: Vec<PathBuf> = frequent.into_iter().filter(keep).collect();
-            if let Ok(o) = crate::jumplist::update(&pinned, &frequent, enabled) {
+            if let Ok(o) = crate::platform::jumplist::update(&pinned, &frequent, enabled) {
                 blocked.store(!o.categories_ok, std::sync::atomic::Ordering::Relaxed);
                 if !o.removed.is_empty() {
                     *out.lock().unwrap() = Some(o.removed);
@@ -3149,7 +3149,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        crate::tray::remove_icon();
+        crate::platform::tray::remove_icon();
         self.calc_cancel.store(true, AO::Relaxed);
         for t in &self.tabs {
             if let Some(h) = &t.search {

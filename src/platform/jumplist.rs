@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::*;
 
-use crate::win::wide;
+use crate::platform::win::wide;
 
 /// Atlama listesi uygulama kimliği. Normalde Windows'un exe yolundan türettiği varsayılan
 /// kullanılır (görev çubuğuna sabitlenen simgeyle eşleşir). Testlerde
@@ -115,7 +115,7 @@ fn update_for(app_id: Option<&str>, pinned: &[PathBuf], frequent: &[PathBuf], en
             if let Ok(link) = removed.GetAt::<IShellLinkW>(i) {
                 let mut buf = [0u16; 2048];
                 if link.GetArguments(&mut buf).is_ok() {
-                    let s = crate::win::from_wide(&buf);
+                    let s = crate::platform::win::from_wide(&buf);
                     if !s.starts_with("--") {
                         removed_paths.push(unquote(&s));
                     }
@@ -216,7 +216,7 @@ mod tests {
     #[test]
     #[ignore = "Windows atlama listesi deposuna geçici bir test listesi yazar (sonra siler)"]
     fn jump_list_written_with_test_app_id() {
-        crate::win::com_init_sta();
+        crate::platform::win::com_init_sta();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testfiles").join(format!("_rf_jump_{}", std::process::id()));
         let pinned = root.join("RfJumpSabitIsaret");
         let freq = root.join("RfJumpSikIsaret");

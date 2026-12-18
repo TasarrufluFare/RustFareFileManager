@@ -52,7 +52,7 @@ impl IconCache {
             std::thread::Builder::new()
                 .name(format!("icons-{i}"))
                 .spawn(move || {
-                    crate::win::com_init_sta();
+                    crate::platform::win::com_init_sta();
                     loop {
                         let job = {
                             let mut st = q.stack.lock().unwrap();
@@ -163,11 +163,11 @@ impl IconCache {
 
 fn load(key: &IconKey) -> Option<egui::ColorImage> {
     let (w, h, px) = match key {
-        IconKey::Ext { ext, dir } => crate::win::ext_icon(ext, *dir, true)?,
-        IconKey::PathIcon { path, size } => crate::win::shell_image(path, *size as i32, true)
+        IconKey::Ext { ext, dir } => crate::platform::win::ext_icon(ext, *dir, true)?,
+        IconKey::PathIcon { path, size } => crate::platform::win::shell_image(path, *size as i32, true)
             // Hâlâ alınamadıysa boş bırakmak yerine genel klasör simgesi
-            .or_else(|| if path.is_dir() || path.to_string_lossy().starts_with("::") { crate::win::ext_icon("", true, true) } else { None })?,
-        IconKey::Thumb { path, size } => crate::win::shell_image(path, *size as i32, false)?,
+            .or_else(|| if path.is_dir() || path.to_string_lossy().starts_with("::") { crate::platform::win::ext_icon("", true, true) } else { None })?,
+        IconKey::Thumb { path, size } => crate::platform::win::shell_image(path, *size as i32, false)?,
     };
     Some(egui::ColorImage::from_rgba_premultiplied([w, h], &px))
 }

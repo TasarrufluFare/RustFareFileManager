@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::engine::{fsops, jobs};
-use crate::win;
+use crate::platform::win;
 
 fn testfiles() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testfiles")

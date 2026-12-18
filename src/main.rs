@@ -6,18 +6,13 @@ mod engine;
 mod colors;
 mod gallery;
 mod icons;
-mod jumplist;
-mod launch;
-mod shellwatch;
-mod tray;
+mod platform;
 mod settings_ui;
 mod ui;
 mod views;
-mod win;
-#[cfg(test)]
-mod win_tests;
 
 use eframe::egui;
+use platform::{tray, win};
 
 fn load_fonts(ctx: &egui::Context) -> bool {
     let mut fonts = egui::FontDefinitions::default();

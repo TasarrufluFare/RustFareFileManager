@@ -212,7 +212,7 @@ fn list_dir(dir: &Path) -> Vec<RawEntry> {
     if s.len() >= 240 && !s.starts_with("\\\\") {
         s = format!("\\\\?\\{s}");
     }
-    let w = crate::win::wide(&s);
+    let w = crate::platform::win::wide(&s);
     let mut out = Vec::new();
     unsafe {
         let mut fd = WIN32_FIND_DATAW::default();
@@ -873,9 +873,9 @@ pub fn default_roots(skip: &[String]) -> Vec<PathBuf> {
     if let Ok(v) = std::env::var("RUSTFARE_INDEX_ROOTS") {
         return v.split(';').filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim())).collect();
     }
-    crate::win::drives()
+    crate::platform::win::drives()
         .into_iter()
-        .filter(|d| d.kind == crate::win::DriveKind::Fixed && !d.fs.is_empty())
+        .filter(|d| d.kind == crate::platform::win::DriveKind::Fixed && !d.fs.is_empty())
         .filter(|d| !skip.iter().any(|s| s.eq_ignore_ascii_case(&root_name(&d.root))))
         .map(|d| d.root)
         .collect()

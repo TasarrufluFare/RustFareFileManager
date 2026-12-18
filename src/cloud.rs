@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, FontId, Pos2, Stroke};
 
 use crate::engine::fsops::{self, Entry};
-use crate::win::{self, CloudState};
+use crate::platform::win::{self, CloudState};
 
 struct Queue {
     stack: Mutex<Vec<(PathBuf, u32)>>,

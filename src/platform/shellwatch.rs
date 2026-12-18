@@ -25,7 +25,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotK
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::win::wide;
+use crate::platform::win::wide;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
@@ -273,7 +273,7 @@ unsafe extern "system" fn on_timer(_h: HWND, _m: u32, _id: usize, _t: u32) {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                     CAPTURES.lock().unwrap().push(Capture::Folder { dir, select });
                     // Arka planda (gizli) çalışıyorsa pencereyi göster: çizim döngüsü yeniden başlasın.
-                    crate::tray::show_main();
+                    crate::platform::tray::show_main();
                     wake();
                 }
                 Some(Loc2::ThisPc) | Some(Loc2::Home) if cfg().test_root.is_none() => {
@@ -281,7 +281,7 @@ unsafe extern "system" fn on_timer(_h: HWND, _m: u32, _id: usize, _t: u32) {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                     CAPTURES.lock().unwrap().push(cap);
                     // Arka planda (gizli) çalışıyorsa pencereyi göster: çizim döngüsü yeniden başlasın.
-                    crate::tray::show_main();
+                    crate::platform::tray::show_main();
                     wake();
                 }
                 Some(_) => {

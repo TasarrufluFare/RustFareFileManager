@@ -11,7 +11,7 @@ use crate::app::{Action, App, Dialog, DialogKind, DragPaths, Loc, ViewMode, COL_
 use crate::colors::Area;
 use crate::engine::fsops::{self, Conflict, SortKey, TransferMode};
 use crate::icons::IconKey;
-use crate::win;
+use crate::platform::win;
 
 /// Segoe Fluent / MDL2 simge kodları.
 pub mod g {
@@ -48,7 +48,7 @@ pub mod g {
 
 /// Windows 11'de "Giriş", Windows 10'da "Hızlı erişim" kabuk klasörü.
 pub fn home_parse() -> &'static str {
-    if crate::win::is_win11() {
+    if crate::platform::win::is_win11() {
         "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}"
     } else {
         "::{679F85CB-0220-4080-B29B-5540CC05AAB6}"
@@ -56,7 +56,7 @@ pub fn home_parse() -> &'static str {
 }
 
 pub fn home_title() -> &'static str {
-    if crate::win::is_win11() { "Giriş" } else { "Hızlı erişim" }
+    if crate::platform::win::is_win11() { "Giriş" } else { "Hızlı erişim" }
 }
 pub const PC_PARSE: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 pub const BIN_PARSE: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";

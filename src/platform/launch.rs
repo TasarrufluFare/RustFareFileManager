@@ -60,9 +60,9 @@ pub fn open_files(files: Vec<PathBuf>, sort: SortKey, ascending: bool) {
     for (folder, items) in groups {
         let via_view = !folder.as_os_str().is_empty() && (items.len() > 1 || wants_neighbors(&items[0]));
         if via_view {
-            crate::win::open_in_view(items, folder, sort);
+            crate::platform::win::open_in_view(items, folder, sort);
         } else {
-            crate::win::push_event(crate::win::ShellEvent::OpenFallback(items));
+            crate::platform::win::push_event(crate::platform::win::ShellEvent::OpenFallback(items));
         }
     }
 }

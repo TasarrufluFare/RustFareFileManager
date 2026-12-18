@@ -208,7 +208,7 @@ impl App {
                 }
             };
             preset(ui, "Opak (varsayılan)", 1.0, 1.0, 1.0, Backdrop::None);
-            if crate::win::supports_backdrop() {
+            if crate::platform::win::supports_backdrop() {
                 preset(ui, "Mica", 1.0, 0.0, 1.0, Backdrop::Mica);
                 preset(ui, "Akrilik cam", 1.0, 0.35, 0.6, Backdrop::Acrylic);
             }
@@ -225,7 +225,7 @@ impl App {
              pencere opaklığı en az %80 olur ve yazılar tam siyah/beyaz, soluk yazılar daha belirgin çizilir. \
              Böylece arka plan ne olursa olsun yazılar okunur kalır.",
         );
-        if crate::win::supports_backdrop() && self.settings.readability && self.settings.backdrop == Backdrop::None && self.settings.panel_opacity < 0.999 {
+        if crate::platform::win::supports_backdrop() && self.settings.readability && self.settings.backdrop == Backdrop::None && self.settings.panel_opacity < 0.999 {
             ui.colored_label(ui.visuals().selection.stroke.color, "Etkin arka plan: Akrilik (okunabilirlik için otomatik)");
         }
 
@@ -263,7 +263,7 @@ impl App {
         });
 
         Self::section(ui, "Windows 11 arka plan efekti");
-        if !crate::win::supports_backdrop() {
+        if !crate::platform::win::supports_backdrop() {
             ui.weak("Bu Windows sürümü Mica/Akrilik arka plan efektlerini desteklemiyor (Windows 11 22H2 gerekir). Saydam paneller bulanıklaştırma olmadan çalışır; okunabilirlik koruması paneli daha opak tutar.");
         } else {
         ui.horizontal_wrapped(|ui| {
@@ -353,7 +353,7 @@ impl App {
         }
 
         Self::section(ui, "Dizine alınan sürücüler");
-        let drives: Vec<_> = self.drives.lock().unwrap().iter().filter(|d| d.kind == crate::win::DriveKind::Fixed).cloned().collect();
+        let drives: Vec<_> = self.drives.lock().unwrap().iter().filter(|d| d.kind == crate::platform::win::DriveKind::Fixed).cloned().collect();
         let mut changed = false;
         if std::env::var("RUSTFARE_INDEX_ROOTS").is_ok() {
             ui.colored_label(Color32::from_rgb(202, 80, 16), "Test kipi: dizin kökleri RUSTFARE_INDEX_ROOTS ile belirlendi.");
@@ -393,7 +393,7 @@ impl App {
             ui.weak("Yok. Hariç tutulan klasörlerin içi taranmaz (ör. büyük derleme veya yedek klasörleri).");
         }
         if ui.button("Klasör ekle…").clicked() {
-            if let Some(p) = crate::win::pick_folder("Dizinden hariç tutulacak klasörü seçin") {
+            if let Some(p) = crate::platform::win::pick_folder("Dizinden hariç tutulacak klasörü seçin") {
                 if !self.settings.index_excludes.iter().any(|x| crate::engine::fsops::same_path(x, &p)) {
                     self.settings.index_excludes.push(p);
                     changed = true;
@@ -454,9 +454,9 @@ impl App {
 
         Self::section(ui, "Arka planda çalışma");
         let exe = std::env::current_exe().ok();
-        let mut bg = exe.as_deref().is_some_and(crate::tray::autostart_enabled_for);
+        let mut bg = exe.as_deref().is_some_and(crate::platform::tray::autostart_enabled_for);
         if ui.checkbox(&mut bg, "Oturum açılınca arka planda başlat ve pencere kapatılınca sistem tepsisinde çalışmaya devam et").changed() {
-            match crate::tray::set_autostart(if bg { exe.as_deref() } else { None }) {
+            match crate::platform::tray::set_autostart(if bg { exe.as_deref() } else { None }) {
                 Ok(()) => self.toast(if bg { "Gezgin Fare arka planda çalışacak" } else { "Arka planda çalışma kapatıldı" }),
                 Err(e) => self.error(e),
             }
@@ -528,8 +528,8 @@ impl App {
         }
 
         Self::section(ui, "Varsayılan dosya yöneticisi");
-        let base = crate::win::DEFAULT_FM_BASE;
-        let registered = crate::win::default_file_manager_exe(base);
+        let base = crate::platform::win::DEFAULT_FM_BASE;
+        let registered = crate::platform::win::default_file_manager_exe(base);
         let exe = std::env::current_exe().ok();
         let mut enabled = registered.is_some();
         let r = ui.checkbox(&mut enabled, "Windows Dosya Gezgini yerine Gezgin Fare'yi aç");
@@ -541,14 +541,14 @@ impl App {
         if r.changed() {
             if enabled {
                 match &exe {
-                    Some(exe) => match crate::win::set_default_file_manager(base, exe) {
+                    Some(exe) => match crate::platform::win::set_default_file_manager(base, exe) {
                         Ok(()) => self.toast("Gezgin Fare artık varsayılan dosya yöneticisi"),
                         Err(e) => self.error(e),
                     },
                     None => self.error("Uygulama yolu bulunamadı."),
                 }
             } else {
-                crate::win::unset_default_file_manager(base);
+                crate::platform::win::unset_default_file_manager(base);
                 self.toast("Windows Dosya Gezgini yeniden varsayılan");
             }
         }
@@ -557,7 +557,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.colored_label(Color32::from_rgb(202, 80, 16), format!("Kayıtlı yol farklı: {}", reg.display()));
                     if ui.small_button("Bu kopyayı kullan").clicked() {
-                        if let Err(e) = crate::win::set_default_file_manager(base, exe) {
+                        if let Err(e) = crate::platform::win::set_default_file_manager(base, exe) {
                             self.error(e);
                         }
                     }

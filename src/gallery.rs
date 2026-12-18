@@ -13,7 +13,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Se
 use crate::app::{Action, App, DragPaths, Loc};
 use crate::engine::fsops::{self, Entry};
 use crate::icons::IconKey;
-use crate::win;
+use crate::platform::win;
 
 pub const IMAGE_EXT: &[&str] = &[
     "jpg", "jpeg", "jfif", "png", "gif", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff", "jxr", "jxl", "dng", "cr2",
