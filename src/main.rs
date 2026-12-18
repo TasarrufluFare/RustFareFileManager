@@ -119,6 +119,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let start = path_arg.map(std::path::PathBuf::from);
+    win::refresh_search_icon();
     app::STARTUP.get_or_init(|| t0);
 
     let options = eframe::NativeOptions {

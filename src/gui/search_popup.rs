@@ -583,6 +583,9 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         // Yeni açıldı: kapanma, öne getirmeyi dene.
         win::bring_to_front(me);
         ctx.request_repaint_after(Duration::from_millis(50));
+    } else if win::is_taskbar(fg) {
+        // Görev çubuğuna basıldı (ör. açıkken Gezgin Ara düğmesinin kendisine): kapanma. Düğmenin isteği gelince
+        // pencere yeniden öne gelir; kullanıcı başka bir uygulamaya geçerse aşağıdaki kurallarla kapanır.
     } else if p.focused_once {
         early = Some(Action::Close);
     } else {

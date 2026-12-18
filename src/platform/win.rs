@@ -2367,3 +2367,24 @@ pub fn enable_per_pixel_alpha(hwnd: isize) {
 pub fn foreground_window() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
+
+/// Görev çubuğu penceresi mi (ana ya da ikincil ekrandaki)? Gezgin Ara düğmesine basınca odak bir an buraya geçer.
+pub fn is_taskbar(hwnd: isize) -> bool {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(HWND(hwnd as *mut c_void), &mut buf) };
+    matches!(String::from_utf16_lossy(&buf[..n.max(0) as usize]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// Kayıtlı "Gezgin Ara" simgesini bu sürümdekiyle güncel tutar (yeni sürüm simgeyi değiştirdiyse sabitli düğme de
+/// değişsin) ve Explorer'a simgeleri yenilemesini söyler. Kısayol hiç oluşturulmadıysa bir şey yapmaz.
+pub fn refresh_search_icon() {
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
+    let icon = PathBuf::from(base).join("RustFare").join("gezgin-ara.ico");
+    let new: &[u8] = include_bytes!("../../assets/search.ico");
+    if !icon.exists() || std::fs::read(&icon).is_ok_and(|old| old == new) {
+        return;
+    }
+    if std::fs::write(&icon, new).is_ok() {
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+}
