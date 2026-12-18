@@ -2877,6 +2877,8 @@ impl App {
                     return;
                 }
                 crate::platform::shellwatch::Capture::Pick { dlg, was_hidden } => {
+                    // Önceki seçim sürerken yeni kutu gelirse "tepsiye dön" bilgisi korunur.
+                    let was_hidden = was_hidden || self.pick.is_some_and(|p| p.1);
                     self.pick = Some((dlg, was_hidden));
                     // show_main zaten öne getirdi; ek "öne getir" denemeleri gerekmez.
                     return;

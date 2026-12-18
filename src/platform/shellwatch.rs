@@ -14,8 +14,8 @@
 //!    seçim kipinde öne gelir; seçilen dosyalar kutunun dosya adı alanına yazılıp "Aç/Kaydet"e
 //!    basılır (`pick_send`, `pick_goto`). Yalnızca pencere mesajları; enjeksiyon yok.
 //! 4. **Windows araması yerine Gezgin Fare:** Öne gelen pencere `SearchHost.exe` sürecine aitse
-//!    yazılmış metin UI Automation ile okunur, Windows araması Esc ile kapatılır ve
-//!    Gezgin Fare arama penceresi açılır (ADR 0004). Küresel klavye kancası kullanılmaz.
+//!    yazılmış metin UI Automation ile okunur ve Gezgin Fare arama penceresi açılır; pencere odağı
+//!    alınca Windows araması kendiliğinden kapanır (ADR 0004). Tuş gönderilmez, kanca kullanılmaz.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -226,7 +226,8 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
 }
 
 unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
-    if c.search_replace && process_name(hwnd).eq_ignore_ascii_case("SearchHost.exe") {
+    // Windows 11: SearchHost.exe, Windows 10: SearchApp.exe
+    if c.search_replace && matches!(process_name(hwnd).to_ascii_lowercase().as_str(), "searchhost.exe" | "searchapp.exe") {
         unsafe { on_windows_search() };
         return;
     }
@@ -262,7 +263,8 @@ unsafe fn on_foreground(hwnd: HWND, class: &str, c: &Config) {
     });
 }
 
-/// Windows araması öne geldi: yazılmış metni al, aramayı kapat, Gezgin Fare'ye ilet.
+/// Windows araması öne geldi: yazılmış metni al, Gezgin Fare'ye ilet (arama penceresi odağı alınca
+/// Windows araması kendiliğinden kapanır; başka bir pencereye tuş gönderilmez).
 unsafe fn on_windows_search() {
     // Esc ile kapanırken arama birkaç kez daha öne gelebilir: kısa sürede bir kez işle.
     let fresh = STATE.with(|s| {
@@ -277,11 +279,6 @@ unsafe fn on_windows_search() {
         return;
     }
     let text = unsafe { uia_focused_text() };
-    unsafe {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
-        keybd_event(0x1B, 0, Default::default(), 0); // VK_ESCAPE
-        keybd_event(0x1B, 0, KEYEVENTF_KEYUP, 0);
-    }
     CAPTURES.lock().unwrap().push(Capture::Search(text));
     wake();
 }
@@ -348,7 +345,9 @@ unsafe fn apply_pick(out: PickOut) {
                         let Some(dir) = many[0].parent() else { return };
                         dialog_goto(dlg, dir);
                         let names = dialog_names(many);
-                        STATE.with(|s| s.borrow_mut().restore = Some((edit, names, Instant::now() + Duration::from_millis(250), true)));
+                        // shortcut: sabit bekleme; çok yavaş/ağ klasörlerinde adlar eski klasörde aranabilir,
+                        // sorun olursa iletişim kutusunun klasörü değişene kadar yokla.
+                        STATE.with(|s| s.borrow_mut().restore = Some((edit, names, Instant::now() + Duration::from_millis(600), true)));
                     }
                 }
                 let _ = SetForegroundWindow(dlg);
@@ -368,7 +367,12 @@ unsafe fn release(hwnd: HWND) {
 unsafe extern "system" fn on_timer(_h: HWND, _m: u32, _id: usize, _t: u32) {
     unsafe {
         // Kapanmış pencereleri bırakılanlar listesinden düşür.
-        STATE.with(|s| s.borrow_mut().released.retain(|h| IsWindow(Some(HWND(*h as *mut _))).as_bool()));
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.released.retain(|h| IsWindow(Some(HWND(*h as *mut _))).as_bool());
+            // Kapanan iletişim kutuları: aynı HWND yeniden kullanılırsa seçim kipi yine açılsın.
+            s.pick_done.retain(|h| IsWindow(Some(HWND(*h as *mut _))).as_bool());
+        });
         // Kendiliğinden iletişim kutusu geçişi
         let due = STATE.with(|s| {
             let mut s = s.borrow_mut();

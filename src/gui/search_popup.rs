@@ -124,6 +124,9 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, fill: egui
         // Windows ön plan kilidi reddettiyse kısa bir süre daha dene.
         win::bring_to_front(win::find_own_window(TITLE));
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    } else {
+        // Hiç odak alınamadı: her şeyin üstünde takılı kalmasın.
+        return Some(Action::Close);
     }
     if ctx.input(|i| i.viewport().close_requested()) || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         return Some(Action::Close);
