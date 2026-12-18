@@ -1,0 +1,19 @@
+# CONTEXT.md — alan sözlüğü
+
+Kodda ve dokümanlarda bu adları aynen kullan. Tanım değişirse burayı ve ilgili ADR'ı güncelle.
+
+| Terim | Nerede | Anlamı |
+|-------|--------|--------|
+| **App** | `src/gui/app.rs` | Uygulamanın tüm durumu; egui `update` döngüsü buradan döner. En çok bağlantılı tip. |
+| **Tab** | `src/gui/app.rs` | Bir gezinme sekmesi: konum, geçmiş, seçim, görünüm. |
+| **Settings** | `src/gui/app.rs` | Kalıcı kullanıcı ayarları (eframe persistence). |
+| **Entry** | `src/engine/fsops.rs` | Bir klasördeki tek öğe (ad, boyut, tarih, öznitelik). Liste, dizin ve galeri bunu paylaşır. |
+| **Progress** | `src/engine/fsops.rs` | Uzun dosya işleminin ilerleme/iptal durumu. |
+| **Job** | `src/engine/jobs.rs` | Arka planda çalışan işlem (kopyala, taşı, sil, sıkıştır, aç, geri al). |
+| **IndexData** | `src/engine/index.rs` | Tüm bilgisayar dosya adı dizini; anlık arama bunu sorgular. |
+| **Gallery** | `src/gui/gallery.rs` | Resim klasörleri için küçük resim görünümü. |
+| **IconCache** | `src/gui/icons.rs` | Shell'den alınan dosya simgelerinin önbelleği. |
+| **CloudCache** | `src/gui/cloud.rs` | OneDrive/bulut eşitleme durumu rozetleri. |
+| **shell watch** | `src/platform/shellwatch.rs` | Windows dosya iletişim kutularını izleyip RustFare'e yönlendirme. |
+| **jump list** | `src/platform/jumplist.rs` | Görev çubuğu atlama listesi (sık klasörler). |
+| **tray** | `src/platform/tray.rs` | Bildirim alanı simgesi ve otomatik başlatma. |

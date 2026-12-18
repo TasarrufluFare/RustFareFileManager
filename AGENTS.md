@@ -1,0 +1,40 @@
+# AGENTS.md — RustFare (Gezgin Fare)
+
+Windows 11 için Rust ile yazılmış dosya gezgini: egui (eframe 0.32) + Windows Shell API (`windows` 0.62). Tek exe: `rustfare.exe`; kurulum paketi ayrı crate `installer/`.
+
+## Önce bunları oku (bu sırayla, gerektiği kadar)
+
+1. `docs/handoff/` içindeki **en yeni** dosya: önceki ajan ne yaptı, sıradaki adım ne.
+2. `CONTEXT.md`: alan terimleri (Entry, Tab, Job…) — kodda bu adları kullan.
+3. `docs/decisions/`: neden böyle yapıldığı (ADR, numara sırasıyla).
+4. Kod haritası: `graphify-out/GRAPH_REPORT.md` (varsa). Dosyaları tek tek okumadan önce buna bak.
+
+## Klasör haritası
+
+| Yol | İçerik |
+|-----|--------|
+| `src/main.rs` | giriş noktası, yazı tipleri, pencere |
+| `src/engine/` | arayüzsüz dosya motoru: `fsops` (dosya işlemleri, Entry), `index` (tüm bilgisayar dizini), `jobs` (arka plan işleri) |
+| `src/platform/` | Windows kabuğu: `win` (Shell/COM), `tray`, `shellwatch`, `jumplist`, `launch` |
+| `src/gui/` | egui ekranları: `app` (App, Settings, Tab), `ui`, `views`, `gallery`, `settings_ui`, `colors`, `icons`, `cloud` |
+| `installer/` | kurulum programı (ayrı crate) |
+| `examples/bench.rs`, `bench/` | hız ölçümü; sonuçlar `docs/BENCHMARK.md` |
+| `assets/` | simge ve exe kaynak dosyası |
+| `testfiles/` | testlerin kullandığı örnek dosyalar; testler yalnızca `testfiles/_rf_*` altında çalışır |
+| `docs/` | kararlar, devir notları, sohbet kaydı, planlar |
+
+Bağımlılık yönü: `gui` → `platform` / `engine`; `engine::fsops` hiçbir modüle bağlı değil.
+
+## Komutlar
+
+- Derle: `cargo build` · Test: `cargo test` · Kurulum paketi: `powershell -File .\build_setup.ps1`
+- Bilinen durum: `index::tests::query_speed_on_one_million_names` debug derlemede başarısız (hız sınırı). Diğer 33 test geçer.
+
+## Çalışma kuralları
+
+- **Karar aldıysan** `docs/decisions/` altına yeni ADR ekle (eskisini değiştirme; geçersizse yenisinde "Supersedes" yaz).
+- **Oturumu bitirirken** `docs/handoff/YYYY-MM-DD-NN-konu.md` yaz (şablon: `docs/handoff/README.md`).
+- **Sohbet kaydı** `docs/log/chat.md` dosyasına hook ile otomatik eklenir; elle düzenleme.
+- **Graphify'ı çalıştırma**: haritayı kullanıcı günceller (`/graphify` veya `graphify update .`). Kod taşındıysa kullanıcıdan iste.
+- Geniş aramaları alt ajana ver; ana bağlama yalnızca sonucu al.
+- Küçük adımlar: her adım sonunda `cargo build` + `cargo test`.

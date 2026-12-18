@@ -26,3 +26,10 @@ desktop.ini
 
 # Claude Code yerel ayarları
 .claude/settings.local.json
+
+# Graphify: yalnızca özet rapor izlenir, graf dosyaları yerelde yeniden üretilir
+/graphify-out/*
+!/graphify-out/GRAPH_REPORT.md
+
+# Superpowers plan çalışma alanı
+/.superpowers/

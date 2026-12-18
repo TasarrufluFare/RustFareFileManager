@@ -89,4 +89,4 @@ cargo test -- --ignored
 
 ## Hız
 
-Windows 11 Dosya Gezgini ile karşılaştırma için [BENCHMARK.md](BENCHMARK.md) dosyasına bakın.
+Windows 11 Dosya Gezgini ile karşılaştırma için [docs/BENCHMARK.md](docs/BENCHMARK.md) dosyasına bakın.
