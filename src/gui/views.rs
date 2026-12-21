@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Galley, Rect, RichText, Sense, Vec2};
 
-use crate::gui::app::{Action, App, DragPaths, Loc, ViewMode, COLS, COL_NAMES};
+use crate::gui::app::{Action, App, DragPaths, Loc, UiStyle, ViewMode, COLS, COL_NAMES};
+use crate::gui::kristal;
 use crate::engine::fsops::{self, Entry, SortKey};
 use crate::gui::icons::IconKey;
 use crate::gui::ui::{drop_mode, g};
@@ -49,9 +50,13 @@ struct Lay {
 }
 
 impl Lay {
-    fn new(view: ViewMode, n: usize, avail: Vec2, details_w: f32, row_h: f32, groups: &[(usize, String)]) -> Self {
+    fn new(view: ViewMode, n: usize, avail: Vec2, details_w: f32, row_h: f32, groups: &[(usize, String)], style: UiStyle) -> Self {
         let pad = 4.0;
-        let (cell, column_major) = match view {
+        let kristal = style == UiStyle::Kristal;
+        let (cell, column_major) = match (kristal, kristal::kmode(view)) {
+            (true, kristal::KMode::Cards(s)) => (kristal::card_size(s) + vec2(10.0, 10.0), false),
+            (true, kristal::KMode::List) => (vec2(details_w, row_h), false),
+            _ => match view {
             ViewMode::Details => (vec2(details_w, row_h), false),
             ViewMode::List => (vec2(260.0, row_h), true),
             ViewMode::Small => (vec2(230.0, row_h), false),
@@ -60,13 +65,15 @@ impl Lay {
             ViewMode::ExtraLarge => (vec2(276.0, 304.0), false),
             ViewMode::Tiles => (vec2(290.0, 66.0), false),
             ViewMode::Content => (vec2((avail.x - 2.0 * pad).max(400.0), 64.0), false),
+            },
         };
         let (cols, rows) = if column_major {
             let rows = (((avail.y - 2.0 * pad - 14.0) / cell.y).floor() as usize).max(1);
             (n.div_ceil(rows).max(1), rows)
         } else {
             let cols = (((avail.x - 2.0 * pad) / cell.x).floor() as usize).max(1);
-            let cols = if matches!(view, ViewMode::Details | ViewMode::Content) { 1 } else { cols };
+            let one = if kristal { kristal::kmode(view) == kristal::KMode::List } else { matches!(view, ViewMode::Details | ViewMode::Content) };
+            let cols = if one { 1 } else { cols };
             (cols, n.div_ceil(cols))
         };
         let mut lay = Self { cell, cols, rows, n, column_major, pad, rects: None, headers: Vec::new(), end_y: 0.0 };
@@ -143,6 +150,27 @@ impl Lay {
             ((avail.y / self.cell.y).floor() as usize).max(1)
         }
     }
+}
+
+/// Tür şekli: klasör altıgen, görüntü daire, belge üçgen, metin eğik kare, arşiv elmas, uygulama beşgen, diğer kare.
+pub fn kristal_shape(p: &egui::Painter, k: kristal::Kind, c: egui::Pos2, r: f32, alpha: f32) {
+    use kristal::Kind;
+    let col = kristal::kind_color(k).gamma_multiply(alpha);
+    let fill = col.gamma_multiply(0.16);
+    let stroke = egui::Stroke::new((r / 9.0).clamp(1.2, 2.5), col);
+    let pts = match k {
+        Kind::Image => {
+            p.circle(c, r * 0.92, fill, stroke);
+            return;
+        }
+        Kind::Dir => kristal::hex_flat(c, r),
+        Kind::Doc => kristal::regular(3, c + vec2(0.0, r * 0.12), r * 1.05, -90.0),
+        Kind::Text => kristal::regular(4, c, r * 0.95, -45.0),
+        Kind::Archive => kristal::regular(4, c, r, -90.0),
+        Kind::App => kristal::regular(5, c, r, -90.0),
+        Kind::Other => kristal::regular(4, c, r * 0.85, 45.0),
+    };
+    p.add(egui::Shape::convex_polygon(pts, fill, stroke));
 }
 
 fn col_sort_key(c: usize) -> Option<SortKey> {
@@ -257,15 +285,22 @@ impl App {
             });
             return;
         }
-        let view = self.settings.view;
+        let style = self.settings.ui_style;
+        // Kristal listesi ayrıntılar düzeniyle çizilir; kart kipinde üstte sıralama başlıkları.
+        let view = match (style, kristal::kmode(self.settings.view)) {
+            (UiStyle::Kristal, kristal::KMode::List) => ViewMode::Details,
+            _ => self.settings.view,
+        };
         if view == ViewMode::Details {
             self.details_header(ui);
+        } else if style == UiStyle::Kristal {
+            self.kristal_sort_header(ui);
         }
         let n = self.tabs[a].items.len();
         let avail = ui.available_size();
         let details_w: f32 = self.visible_cols().iter().map(|c| self.col_w(*c)).sum::<f32>() + 12.0;
         let groups = self.tabs[a].groups.clone();
-        let lay = Lay::new(view, n, avail, details_w, self.settings.row_height.clamp(18.0, 40.0), &groups);
+        let lay = Lay::new(view, n, avail, details_w, self.settings.row_height.clamp(18.0, 40.0), &groups, style);
         {
             let t = &mut self.tabs[a];
             t.grid_cols = lay.cols;
@@ -480,6 +515,11 @@ impl App {
 
     fn rename_editor(&mut self, ui: &mut egui::Ui, rect: Rect, view: ViewMode) {
         let a = self.active;
+        // Kristal kartında ad satırı kartın altında (kart boyutundan bağımsız).
+        let view = match (self.settings.ui_style, kristal::kmode(view)) {
+            (UiStyle::Kristal, kristal::KMode::Cards(_)) => ViewMode::Large,
+            _ => view,
+        };
         let id = egui::Id::new(("rename", a));
         let r = match view {
             ViewMode::Details | ViewMode::List | ViewMode::Small => {
@@ -527,10 +567,28 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     fn paint_item(&mut self, ui: &egui::Ui, rect: Rect, e: &Entry, view: ViewMode, cols: &[usize], selected: bool, hovered: bool, focused: bool) {
+        let kristal = self.settings.ui_style == UiStyle::Kristal;
+        if kristal {
+            if let kristal::KMode::Cards(_) = kristal::kmode(view) {
+                return self.paint_card(ui, rect, e, selected, hovered, focused);
+            }
+        }
         let vis = ui.visuals();
         let (sel_fill, hover_fill) = self.area_selection(crate::gui::colors::Area::Content, vis);
         let p = ui.painter();
-        if selected {
+        if kristal {
+            // Kristal liste satırı: kesik köşeli seçim/üzerine gelme zemini, odakta vurgu kenarı.
+            let pal = kristal::palette(vis.dark_mode, self.settings.accent);
+            let shape = kristal::cut_corners(rect.shrink2(vec2(2.0, 0.5)), 6.0);
+            if selected {
+                p.add(egui::Shape::convex_polygon(shape.clone(), pal.accent.gamma_multiply(0.22), egui::Stroke::NONE));
+            } else if hovered && self.settings.hover_highlight {
+                p.add(egui::Shape::convex_polygon(shape.clone(), pal.accent.gamma_multiply(0.08), egui::Stroke::NONE));
+            }
+            if focused {
+                p.add(egui::Shape::closed_line(shape, egui::Stroke::new(1.2_f32, pal.accent)));
+            }
+        } else if selected {
             p.rect_filled(rect, 3.0, sel_fill);
         } else if hovered && self.settings.hover_highlight {
             p.rect_filled(rect, 3.0, hover_fill);
@@ -588,7 +646,13 @@ impl App {
                         }
                         0 => {
                             let ir = Rect::from_center_size(pos2(cr.left() + 12.0, cr.center().y), vec2(18.0, 18.0));
-                            draw_icon(self, ir, 18.0);
+                            if kristal {
+                                let k = kristal::kind_of(e);
+                                kristal_shape(ui.painter(), k, ir.center(), 8.0, if dim { 0.5 } else { 1.0 });
+                                badge(ir, 5.0);
+                            } else {
+                                draw_icon(self, ir, 18.0);
+                            }
                             if !renaming {
                                 let gl = galley(ui, &name, font.clone(), text_color, w - 34.0, 1);
                                 ui.painter().galley(pos2(cr.left() + 28.0, cr.center().y - gl.size().y / 2.0), gl, text_color);
@@ -612,6 +676,13 @@ impl App {
                             };
                             let gl = galley(ui, &s, small.clone(), weak, w - 12.0, 1);
                             let px = if c == 3 { cr.right() - 12.0 - gl.size().x } else { cr.left() + 6.0 };
+                            if kristal && c == 3 && !e.is_dir {
+                                // Boyut çubuğu (logaritmik): büyük dosyalar tek bakışta.
+                                let bw = (((e.size as f32 / 1000.0) + 1.0).log10() * 12.0).clamp(2.0, (w - 70.0).max(10.0) * 0.5);
+                                let y = cr.center().y;
+                                let c0 = kristal::kind_color(kristal::kind_of(e));
+                                ui.painter().rect_filled(Rect::from_min_size(pos2(cr.left() + 6.0, y - 2.0), vec2(bw, 4.0)), 2.0, c0.gamma_multiply(0.7));
+                            }
                             ui.painter().galley(pos2(px, cr.center().y - gl.size().y / 2.0), gl, weak);
                         }
                     }
@@ -684,6 +755,77 @@ impl App {
 
     // -----------------------------------------------------------------------
     // Bağlam menüleri
+
+    /// Kristal kartı: kesik köşeli zemin, ortada tür şekli (görüntüde küçük resim), altta ad ve boyut.
+    fn paint_card(&mut self, ui: &egui::Ui, rect: Rect, e: &Entry, selected: bool, hovered: bool, focused: bool) {
+        let vis = ui.visuals();
+        let pal = kristal::palette(vis.dark_mode, self.settings.accent);
+        let card = rect.shrink(4.0);
+        let k = (card.width() * 0.12).clamp(8.0, 16.0);
+        let shape = kristal::cut_corners(card, k);
+        let p = ui.painter();
+        let fill = if selected {
+            pal.accent.gamma_multiply(0.22)
+        } else if hovered && self.settings.hover_highlight {
+            pal.panel.gamma_multiply(0.95).blend(pal.accent.gamma_multiply(0.06))
+        } else {
+            pal.panel.gamma_multiply(0.85)
+        };
+        let edge = if focused { pal.accent } else if selected { pal.accent.gamma_multiply(0.6) } else { pal.edge };
+        if focused {
+            // Durağan parıltı: dışa doğru iki yarı saydam çizgi.
+            p.add(egui::Shape::closed_line(kristal::cut_corners(card.expand(2.0), k + 1.0), egui::Stroke::new(3.0_f32, pal.accent.gamma_multiply(0.25))));
+        }
+        p.add(egui::Shape::convex_polygon(shape, fill, egui::Stroke::new(if focused { 2.0_f32 } else { 1.0 }, edge)));
+        let dim = e.hidden() || self.cut_paths.contains(&e.path);
+        let alpha = if dim { 0.5 } else { 1.0 };
+        let kind = kristal::kind_of(e);
+        let r = (card.width().min(card.height()) * 0.28).max(14.0);
+        let c = pos2(card.center().x, card.top() + card.height() * 0.40);
+        let thumb = if kind == kristal::Kind::Image && self.settings.thumbnails { self.icons.entry_icon(e, r * 2.0, true) } else { None };
+        if let Some(t) = thumb {
+            let ts = ui.ctx().tex_manager().read().meta(t).map(|m| m.size).unwrap_or([1, 1]);
+            let s = (2.0 * r * 0.95) / (ts[0].max(ts[1]) as f32).max(1.0);
+            let ir = Rect::from_center_size(c, vec2(ts[0] as f32 * s, ts[1] as f32 * s));
+            p.image(t, ir, UV, Color32::WHITE.gamma_multiply(alpha));
+            p.circle_stroke(c, r, egui::Stroke::new(2.0_f32, kristal::kind_color(kind).gamma_multiply(alpha)));
+        } else {
+            kristal_shape(p, kind, c, r, alpha);
+        }
+        if let Some(s) = self.cloud.state(e) {
+            crate::gui::cloud::paint_badge(p, pos2(c.x + r * 0.75, c.y + r * 0.75), 7.0, s, vis.dark_mode, self.has_icon_font);
+        }
+        if selected {
+            p.add(egui::Shape::convex_polygon(kristal::regular(4, pos2(card.right() - 12.0, card.top() + 12.0), 5.0, 0.0), pal.accent, egui::Stroke::NONE));
+        }
+        let renaming = self.tab().rename.as_ref().is_some_and(|rn| rn.path == e.path);
+        if !renaming {
+            let name_c = self.settings.name_color(e.is_dir, pal.text).gamma_multiply(alpha);
+            let gl = galley_centered(ui, &e.display_name(self.settings.show_ext), FontId::proportional(12.5), name_c, card.width() - 10.0, 1);
+            p.galley(pos2(card.center().x - gl.size().x / 2.0, card.bottom() - 38.0), gl, name_c);
+        }
+        let sub = if e.is_dir { App::type_name(e) } else { fsops::format_size(e.size) };
+        let weak = self.settings.secondary_color(pal.text_weak);
+        let gl = galley_centered(ui, &sub, FontId::proportional(10.5), weak, card.width() - 10.0, 1);
+        p.galley(pos2(card.center().x - gl.size().x / 2.0, card.bottom() - 19.0), gl, weak);
+    }
+
+    /// Kristal kart kipinde sıralama başlıkları: AD / TARİH / TÜR / BOYUT (etkin olan vurgulu, ok yönüyle).
+    fn kristal_sort_header(&mut self, ui: &mut egui::Ui) {
+        let pal = kristal::palette(ui.visuals().dark_mode, self.settings.accent);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            for (label, key) in [("AD", SortKey::Name), ("TARİH", SortKey::Modified), ("TÜR", SortKey::Type), ("BOYUT", SortKey::Size)] {
+                let on = self.settings.sort_key == key;
+                let text = if on { format!("{label} {}", if self.settings.sort_asc { "▲" } else { "▼" }) } else { label.to_string() };
+                let rt = RichText::new(text).size(11.0).strong().color(if on { pal.accent } else { pal.text_weak });
+                if ui.add(egui::Button::new(rt).frame(false)).clicked() {
+                    self.actions.push(Action::SortBy(key));
+                }
+                ui.add_space(6.0);
+            }
+        });
+    }
 
     pub fn item_menu(&mut self, ui: &mut egui::Ui, e: &Entry) {
         let a = self.active;
@@ -1297,5 +1439,42 @@ impl App {
         });
         // Del tuşu: kalıcı sil (Geri Dönüşüm Kutusu içinde)
         let _ = Sense::hover();
+    }
+}
+
+#[cfg(test)]
+mod kristal_tests {
+    use super::Lay;
+    use crate::gui::app::{UiStyle, ViewMode};
+    use eframe::egui::{pos2, vec2, Rect};
+
+    #[test]
+    fn kristal_cards_wrap_by_width() {
+        let l = Lay::new(ViewMode::Large, 25, vec2(800.0, 600.0), 0.0, 24.0, &[], UiStyle::Kristal);
+        assert_eq!((l.cols, l.rows, l.column_major), (4, 7, false));
+    }
+
+    #[test]
+    fn kristal_list_is_one_column() {
+        let l = Lay::new(ViewMode::List, 25, vec2(800.0, 600.0), 700.0, 24.0, &[], UiStyle::Kristal);
+        assert_eq!((l.cols, l.column_major), (1, false));
+        let c = Lay::new(ViewMode::List, 25, vec2(800.0, 600.0), 700.0, 24.0, &[], UiStyle::Classic);
+        assert!(c.column_major, "klasik liste sütun yönlü kalır");
+    }
+
+    #[test]
+    fn kristal_groups_keep_headers() {
+        let g = vec![(0, "A".to_string()), (3, "B".to_string())];
+        let l = Lay::new(ViewMode::Medium, 5, vec2(800.0, 600.0), 0.0, 24.0, &g, UiStyle::Kristal);
+        assert_eq!(l.headers.len(), 2);
+        assert_eq!(l.rects.as_ref().map(|r| r.len()), Some(5));
+    }
+
+    #[test]
+    fn kristal_visible_range_is_small() {
+        let l = Lay::new(ViewMode::Medium, 10_000, vec2(800.0, 600.0), 0.0, 24.0, &[], UiStyle::Kristal);
+        let vp = Rect::from_min_size(pos2(0.0, 30_000.0), vec2(800.0, 600.0));
+        let r = l.visible(vp);
+        assert!(!r.is_empty() && r.len() < 60, "{r:?}");
     }
 }

@@ -121,7 +121,8 @@ pub fn palette(dark: bool, accent: Option<[u8; 3]>) -> Palette {
     }
 }
 
-/// WCAG göreli parlaklık karşıtlığı (1–21).
+/// WCAG göreli parlaklık karşıtlığı (1–21). Paletin okunabilirlik testinde kullanılır.
+#[cfg(test)]
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn lum(c: Color32) -> f32 {
         let f = |v: u8| {
