@@ -748,6 +748,8 @@ pub struct App {
     pub fs_dirty: Arc<Mutex<HashSet<PathBuf>>>,
 
     pub preview_text: Option<(PathBuf, Option<String>)>,
+    /// Hızlı önizleme (Space) açık mı.
+    pub quick_look: bool,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
@@ -854,6 +856,7 @@ impl App {
             watched: HashSet::new(),
             fs_dirty,
             preview_text: None,
+            quick_look: false,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
@@ -2546,7 +2549,9 @@ impl App {
             push(Action::NativeMenu { background: false });
         }
         if ck(Modifiers::NONE, Key::Escape) {
-            if self.tabs[i].searching() {
+            if self.quick_look {
+                self.quick_look = false;
+            } else if self.tabs[i].searching() {
                 self.clear_search(i);
             } else {
                 self.tabs[i].selected.clear();
@@ -2645,6 +2650,9 @@ impl App {
                         tab.toggle(cur);
                     } else if tab.cursor.is_some() && !tab.selected.contains(&tab.items[cur].path) {
                         tab.select_only(cur);
+                    } else if tab.cursor.is_some() {
+                        // Seçili öğede Space: hızlı önizleme aç/kapa (rustyfiles'taki gibi).
+                        self.quick_look = !self.quick_look;
                     }
                     continue;
                 }
@@ -3173,6 +3181,7 @@ impl eframe::App for App {
         self.sync_folder_prefs();
         self.sync_jump_list();
         self.sync_shell_watch();
+        self.draw_quick_look(ctx);
         self.show_search_popup(ctx);
         self.show_burst(ctx);
         self.sync_background(ctx, frame);

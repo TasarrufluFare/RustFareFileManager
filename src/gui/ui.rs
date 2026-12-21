@@ -1380,6 +1380,80 @@ impl App {
         });
     }
 
+    /// Hızlı önizleme (Space): seçili tek öğenin büyük küçük resmi ya da metni, pencerenin ortasında. Ok tuşlarıyla
+    /// seçim değişince önizleme de değişir; Space, Esc ya da dışına tıklama kapatır.
+    pub fn draw_quick_look(&mut self, ctx: &egui::Context) {
+        if !self.quick_look {
+            return;
+        }
+        let a = self.active;
+        let sel: Vec<fsops::Entry> = self.tabs[a].selected_entries().into_iter().cloned().collect();
+        let [e] = sel.as_slice() else {
+            self.quick_look = false;
+            return;
+        };
+        let e = e.clone();
+        let screen = ctx.screen_rect();
+        let size = screen.size() * 0.8;
+        let fill = self.settings.area_fill(crate::gui::colors::Area::Popup, self.theme_dark()).to_opaque();
+        // Arka planı karart; tıklayınca kapanır.
+        let bg = egui::Area::new(egui::Id::new("quick-look-bg")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(140));
+            resp.clicked()
+        });
+        if bg.inner {
+            self.quick_look = false;
+            return;
+        }
+        egui::Area::new(egui::Id::new("quick-look")).order(egui::Order::Tooltip).fixed_pos(screen.center() - size / 2.0).show(ctx, |ui| {
+            egui::Frame::new().fill(fill).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+                ui.set_min_size(size - Vec2::splat(24.0));
+                ui.set_max_size(size - Vec2::splat(24.0));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&e.name).size(16.0).strong());
+                    ui.weak(format!("{} · {}", App::type_name(&e), if e.is_dir { String::new() } else { fsops::format_size(e.size) }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Kapat").on_hover_text("Space / Esc").clicked() {
+                            self.quick_look = false;
+                        }
+                        if ui.button("Aç").clicked() {
+                            self.actions.push(Action::OpenSelected);
+                            self.quick_look = false;
+                        }
+                    });
+                });
+                ui.separator();
+                let avail = ui.available_size();
+                let text_ext = !e.is_dir && (fsops::is_text_ext(&e.ext) || e.ext.is_empty()) && e.size < 50 * 1024 * 1024;
+                if text_ext {
+                    if !matches!(&self.preview_text, Some((p, _)) if *p == e.path) {
+                        self.preview_text = Some((e.path.clone(), fsops::read_text_preview(&e.path, 256 * 1024)));
+                    }
+                    if let Some((_, Some(text))) = &self.preview_text {
+                        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(text.as_str()).monospace().size(13.0)).extend());
+                        });
+                        return;
+                    }
+                }
+                let key = IconKey::Thumb { path: e.path.clone(), size: 1024 };
+                match self.icons.get(&key) {
+                    Some(t) => {
+                        let ts = ctx.tex_manager().read().meta(t).map(|m| m.size).unwrap_or([256, 256]);
+                        let (tw, th) = (ts[0].max(1) as f32, ts[1].max(1) as f32);
+                        // Küçük görüntüyü büyütme; büyüğü sığdır.
+                        let k = (avail.x / tw).min(avail.y / th).min(1.0);
+                        ui.centered_and_justified(|ui| ui.add(egui::Image::new((t, Vec2::new(tw * k, th * k)))));
+                    }
+                    None => {
+                        ui.centered_and_justified(|ui| ui.spinner());
+                    }
+                }
+            });
+        });
+    }
+
     fn details_grid(&mut self, ui: &mut egui::Ui, e: &fsops::Entry) {
         egui::Grid::new(("details", e.path.to_string_lossy().to_string())).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
             ui.weak("Konum");
