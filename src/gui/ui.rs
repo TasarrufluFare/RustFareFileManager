@@ -1040,7 +1040,16 @@ impl App {
         let vis = ui.visuals().clone();
         let drop_hover = resp.dnd_hover_payload::<DragPaths>().is_some() && matches!(loc, Loc::Dir(_));
         let (sel_fill, hover_fill) = self.area_selection(Area::Nav, &vis);
-        if selected {
+        let kristal_ui = self.settings.ui_style == UiStyle::Kristal;
+        if kristal_ui {
+            // Kristal ray: kesik köşeli seçim zemini.
+            let pts = kristal::cut_corners(rect.shrink2(Vec2::new(2.0, 1.0)), 7.0);
+            if selected {
+                ui.painter().add(egui::Shape::convex_polygon(pts, sel_fill, egui::Stroke::NONE));
+            } else if resp.hovered() || drop_hover {
+                ui.painter().add(egui::Shape::convex_polygon(pts, hover_fill, egui::Stroke::NONE));
+            }
+        } else if selected {
             ui.painter().rect_filled(rect, 4.0, sel_fill);
         } else if resp.hovered() || drop_hover {
             ui.painter().rect_filled(rect, 4.0, hover_fill);
@@ -1052,7 +1061,13 @@ impl App {
             let chev_rect = egui::Rect::from_min_size(egui::pos2(x0, rect.top()), Vec2::new(16.0, h));
             let open = self.tree_open.contains(p);
             let has_children = self.tree_children.get(p).map(|c| !c.is_empty()).unwrap_or(true);
-            if has_children {
+            if has_children && kristal_ui {
+                // Açılır satırda elmas: kapalıyken boş, açıkken 45° dönmüş ve dolu.
+                let acc = kristal::palette(vis.dark_mode, self.settings.accent).accent;
+                let pts = kristal::regular(4, chev_rect.center(), 4.5, if open { -45.0 } else { 0.0 });
+                let fill = if open { acc } else { Color32::TRANSPARENT };
+                ui.painter().add(egui::Shape::convex_polygon(pts, fill, egui::Stroke::new(1.2_f32, acc)));
+            } else if has_children {
                 let glyph = if open { g::CHEV_DOWN } else { g::CHEV_RIGHT };
                 let txt = if self.has_icon_font { glyph.to_string() } else if open { "▾".into() } else { "▸".into() };
                 ui.painter().text(chev_rect.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::new(9.0, egui::FontFamily::Name("icons".into())), vis.weak_text_color());
@@ -1220,6 +1235,53 @@ impl App {
             ui.add_space(4.0);
             self.nav_row(ui, 0, "Geri Dönüşüm Kutusu", IconKey::PathIcon { path: BIN_PARSE.into(), size: 32 }, Loc::Recycle, None);
             ui.add_space(8.0);
+            if self.settings.ui_style == UiStyle::Kristal {
+                self.kristal_disk_rings(ui);
+            }
+        });
+    }
+
+    /// Kristal ray altı: her sürücü bir doluluk halkası (%90 üstü kırmızı), ortada harf, altında kullanılan/toplam.
+    /// Tıklayınca o sürücüye gider.
+    fn kristal_disk_rings(&mut self, ui: &mut egui::Ui) {
+        if self.drives.lock().unwrap().is_empty() {
+            self.refresh_drives(false);
+        }
+        let drives = self.drives.lock().unwrap().clone();
+        if drives.is_empty() {
+            return;
+        }
+        let pal = kristal::palette(ui.visuals().dark_mode, self.settings.accent);
+        ui.add_space(4.0);
+        ui.label(RichText::new("DİSKLER").size(10.5).strong().color(pal.text_weak));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for d in drives.iter().filter(|d| d.total > 0) {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(64.0, 74.0), Sense::click());
+                let c = egui::pos2(rect.center().x, rect.top() + 24.0);
+                let used = 1.0 - d.free as f32 / d.total as f32;
+                let col = if used > 0.9 { Color32::from_rgb(0xff, 0x6f, 0x6f) } else { pal.accent };
+                let p = ui.painter();
+                p.circle_stroke(c, 19.0, egui::Stroke::new(5.0_f32, pal.edge));
+                let steps = (used * 48.0).round() as usize;
+                let arc: Vec<egui::Pos2> = (0..=steps)
+                    .map(|i| {
+                        let a = (-90.0 + 360.0 * i as f32 / 48.0).to_radians();
+                        egui::pos2(c.x + 19.0 * a.cos(), c.y + 19.0 * a.sin())
+                    })
+                    .collect();
+                if arc.len() > 1 {
+                    p.add(egui::Shape::line(arc, egui::Stroke::new(5.0_f32, col)));
+                }
+                let letter = d.root.to_string_lossy().trim_end_matches('\\').to_string();
+                p.text(c, egui::Align2::CENTER_CENTER, &letter, egui::FontId::proportional(11.5), pal.text);
+                let gb = |b: u64| format!("{:.0}", b as f64 / 1e9);
+                p.text(egui::pos2(c.x, rect.bottom() - 8.0), egui::Align2::CENTER_CENTER, format!("{}/{} GB", gb(d.total - d.free), gb(d.total)), egui::FontId::proportional(10.0), pal.text_weak);
+                let resp = resp.on_hover_text(d.display());
+                if resp.clicked() {
+                    self.actions.push(Action::Navigate(Loc::Dir(d.root.clone())));
+                }
+            }
         });
     }
 
