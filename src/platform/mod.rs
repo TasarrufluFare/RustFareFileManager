@@ -4,6 +4,7 @@
 
 pub mod jumplist;
 pub mod fastrecycle;
+pub mod imaging;
 pub mod launch;
 pub mod shellwatch;
 pub mod tray;

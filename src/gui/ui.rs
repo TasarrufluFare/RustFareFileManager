@@ -882,6 +882,19 @@ impl App {
         if ui.add_enabled(has_sel && in_dir, egui::Button::new("ZIP dosyasına sıkıştır")).clicked() {
             self.actions.push(Action::Compress);
         }
+        let images = has_sel
+            && in_dir
+            && self.tabs[a].selected_paths().iter().all(|p| p.extension().is_some_and(|e| crate::platform::imaging::is_image_ext(&e.to_string_lossy().to_lowercase())));
+        if images {
+            ui.menu_button("Görüntüyü dönüştür", |ui| {
+                for (i, (name, ext, _)) in crate::platform::imaging::TARGETS.iter().enumerate() {
+                    if ui.button(format!("{name} (.{ext})")).clicked() {
+                        self.actions.push(Action::Convert(i));
+                        ui.close();
+                    }
+                }
+            });
+        }
         if ui.add_enabled(self.tabs[a].selected.len() > 1, egui::Button::new("Toplu yeniden adlandır…")).clicked() {
             self.actions.push(Action::ShowDialog(DialogKind::BatchRename));
         }

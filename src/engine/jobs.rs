@@ -183,6 +183,36 @@ pub fn do_trash(paths: Vec<PathBuf>) -> impl FnOnce(&Progress) -> JobOutput + Se
     }
 }
 
+/// Görüntüleri `imaging::TARGETS[target]` biçimine dönüştürür; her biri kaynağın yanına yeni adla yazılır
+/// (var olan dosyanın üstüne asla yazılmaz). Geri al: oluşturulanlar kutuya.
+pub fn do_convert(paths: Vec<PathBuf>, target: usize) -> impl FnOnce(&Progress) -> JobOutput + Send + 'static {
+    move |p| {
+        use crate::platform::imaging;
+        crate::platform::win::com_init_sta();
+        let mut out = JobOutput::new();
+        let (_, ext, fmt) = imaging::TARGETS[target];
+        p.total_items.store(paths.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        let mut made = Vec::new();
+        for src in &paths {
+            if p.cancelled() {
+                break;
+            }
+            p.set_current(src.display().to_string());
+            let (Some(dir), Some(stem)) = (src.parent(), src.file_stem()) else { continue };
+            let dst = fsops::unique_path(dir, &format!("{}.{ext}", stem.to_string_lossy()), false);
+            match imaging::convert(src, &dst, &fmt) {
+                Ok(()) => made.push(dst),
+                Err(e) => out.errors.push(format!("{}: {e}", src.display())),
+            }
+            p.done_items.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if !made.is_empty() {
+            out.undo = Some(UndoAction::Retrash(made));
+        }
+        out
+    }
+}
+
 pub fn do_delete_permanently(paths: Vec<PathBuf>) -> impl FnOnce(&Progress) -> JobOutput + Send + 'static {
     move |p| {
         let mut out = JobOutput::new();

@@ -615,6 +615,8 @@ pub enum Action {
     NativeMenuFor(Vec<PathBuf>),
     Compress,
     Extract(PathBuf),
+    /// Seçili görüntüleri `imaging::TARGETS[i]` biçimine dönüştür (yanına yeni dosya).
+    Convert(usize),
     CreateShortcut,
     Pin(PathBuf),
     Unpin(PathBuf),
@@ -1802,7 +1804,29 @@ impl App {
                 let mode = if cut { TransferMode::Move } else { TransferMode::Copy };
                 self.start_transfer(files, dest, mode, cut);
             }
-            _ => self.toast("Panoda yapıştırılacak dosya yok."),
+            // Dosya yoksa: panodaki görüntü PNG, metin TXT olarak bu klasöre (rustyfiles'taki gibi).
+            _ => {
+                use crate::platform::imaging;
+                let made = if imaging::clipboard_has_image() {
+                    let dst = fsops::unique_path(&dest, "Yapıştırılan görüntü.png", false);
+                    imaging::clipboard_image_to_png(&dst).map(|()| dst)
+                } else if let Some(text) = imaging::clipboard_text() {
+                    let dst = fsops::unique_path(&dest, "Yapıştırılan metin.txt", false);
+                    std::fs::write(&dst, text).map(|()| dst).map_err(|e| e.to_string())
+                } else {
+                    self.toast("Panoda yapıştırılacak bir şey yok.");
+                    return;
+                };
+                match made {
+                    Ok(p) => {
+                        self.push_undo(UndoAction::Retrash(vec![p.clone()]));
+                        let i = self.active;
+                        self.tabs[i].pending_rename = Some(p);
+                        self.load_tab(i, true);
+                    }
+                    Err(e) => self.error(format!("Yapıştırılamadı: {e}")),
+                }
+            }
         }
     }
 
@@ -2088,6 +2112,11 @@ impl App {
                 if let Some(zip) = jobs::zip_name_for(&sel) {
                     self.jobs.spawn(format!("Sıkıştırılıyor: {}", zip.display()), jobs::do_compress(sel, zip));
                 }
+            }
+            Action::Convert(i) => {
+                let sel = self.tab().selected_paths();
+                let (name, ..) = crate::platform::imaging::TARGETS[i];
+                self.jobs.spawn(format!("{name} biçimine dönüştürülüyor: {} öğe", sel.len()), jobs::do_convert(sel, i));
             }
             Action::Extract(p) => {
                 if let Some(dest) = jobs::extract_dest_for(&p) {
