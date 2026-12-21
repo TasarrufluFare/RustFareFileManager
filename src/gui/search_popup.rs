@@ -21,6 +21,7 @@ use crate::engine::fsops::SearchHandle;
 use crate::engine::index;
 use crate::gui::app::{App, Loc};
 use crate::gui::colors::Area;
+use crate::gui::search_commands;
 use crate::platform::win;
 
 /// Pencere başlığı: görev çubuğunda görünmez, yalnızca pencereyi bulmak için kullanılır.
@@ -51,6 +52,8 @@ enum Kind {
     App,
     Dir,
     File,
+    /// Sistem komutu, Windows Ayarları sayfası ya da web araması (`search_commands`).
+    Cmd,
 }
 
 impl Item {
@@ -233,6 +236,9 @@ enum Pin {
 
 /// Sağ tık menüsü: sabitle / aramadaki sabitlemeyi kaldır; Gezgin Fare'nin sabitlediği klasörlerde pasif.
 fn pin_menu(r: &egui::Response, item: &Item, pin: Pin, action: &mut Option<Action>) {
+    if item.kind == Kind::Cmd {
+        return;
+    }
     r.context_menu(|ui| match pin {
         Pin::Gf => {
             ui.add_enabled(false, egui::Button::new("Gezgin Fare'de sabitli"));
@@ -376,12 +382,26 @@ impl App {
             let mut apps: Vec<(u32, u32, Item)> = all_apps
                 .into_iter()
                 .filter_map(|a| {
-                    let n = fold(&a.name);
-                    n.contains(&fq).then(|| (boost.get(a.target.as_path()).copied().unwrap_or(0), index::relevance(&n, &fq), a))
+                    let s = search_commands::score(&fold(&a.name), "", &fq)?;
+                    Some((boost.get(a.target.as_path()).copied().unwrap_or(0), s, a))
                 })
                 .collect();
+            // Sistem komutları ve Ayarlar sayfaları uygulamalarla aynı sütunda, aynı kurallarla.
+            for (s, name, target) in search_commands::matches(&fq, fold) {
+                let target = PathBuf::from(target);
+                apps.push((boost.get(target.as_path()).copied().unwrap_or(0), s, Item { name: name.into(), sub: String::new(), target, kind: Kind::Cmd }));
+            }
             apps.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
-            let apps = apps.into_iter().take(APP_MATCHES).map(|t| t.2).collect();
+            let mut apps: Vec<Item> = apps.into_iter().take(APP_MATCHES).map(|t| t.2).collect();
+            // Web araması: önekle ("g …", "yt …") yazıldıysa en üstte, değilse en sonda.
+            if let Some((name, url, prefixed)) = search_commands::web(q) {
+                let item = Item { name, sub: String::new(), target: PathBuf::from(url), kind: Kind::Cmd };
+                if prefixed {
+                    apps.insert(0, item);
+                } else {
+                    apps.push(item);
+                }
+            }
             let mut rest: Vec<Item> = self.search_popup.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| Item::from_path(&e.path, Some(e.is_dir))).collect()).unwrap_or_default();
             if !boost.is_empty() {
                 rest.sort_by_key(|i| std::cmp::Reverse(boost.get(i.target.as_path()).copied().unwrap_or(0)));
@@ -469,6 +489,13 @@ impl App {
                         crate::platform::tray::show_main();
                     }
                     Kind::File => self.open_entry(&item.target, false),
+                    Kind::Cmd => {
+                        let t = item.target.to_string_lossy();
+                        let r = if t.starts_with(search_commands::CMD_PREFIX) { search_commands::run(&t) } else { win::open(&item.target) };
+                        if let Err(e) = r {
+                            self.error(format!("Çalıştırılamadı: {e}"));
+                        }
+                    }
                 }
             }
             Action::Reveal(path) => {
@@ -510,6 +537,9 @@ fn restart(p: &mut SearchPopup, root: &egui::Context) {
 
 /// Simge dokusu (önbellekte yoksa arka planda istenir, gelene kadar `None`).
 fn icon(p: &mut SearchPopup, ctx: &egui::Context, target: &Path) -> Option<TextureHandle> {
+    if target.to_string_lossy().starts_with(search_commands::CMD_PREFIX) {
+        return None;
+    }
     if let Some(t) = p.tex.get(target) {
         return Some(t.clone());
     }
@@ -556,6 +586,9 @@ fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &L
     let icon_rect = Rect::from_center_size(pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
     if let Some(t) = icon(p, ui.ctx(), &item.target) {
         ui.painter().image(t.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    } else if item.kind == Kind::Cmd {
+        // Kabuk simgesi olmayan komutlar için vurgu renginde işaret.
+        ui.painter().circle_stroke(icon_rect.center(), ICON * 0.38, Stroke::new(2.0_f32, look.accent));
     }
     let text_x = icon_rect.right() + 10.0;
     let color = ui.visuals().text_color();
@@ -686,7 +719,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     let reveal = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter));
     let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
     if let Some(item) = lists.get(p.sel) {
-        if reveal && item.kind != Kind::App {
+        if reveal && !matches!(item.kind, Kind::App | Kind::Cmd) {
             early = early.or(Some(Action::Reveal(item.target.clone())));
         }
         if open {
@@ -756,7 +789,7 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
             return;
         }
         if na > 0 {
-            heading(ui, "Uygulamalar");
+            heading(ui, "Uygulamalar ve komutlar");
             for (i, item) in lists.apps.iter().enumerate() {
                 row(ui, p, item, i, look, pin_of(&item.target), &mut action);
             }
