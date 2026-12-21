@@ -17,6 +17,9 @@ günlük işte zorlaştırdığı için "Kristal çalışma alanı + Kovan Giri�
 - Saf hesaplar `gui/kristal.rs`'de ve testli: tür → şekil/renk, kesik köşe ve altıgen geometri, palet (açık/koyu,
   okunabilirlik karşıtlığı testli), `ViewMode` ↔ Kristal kip eşlemesi, Ctrl+tekerlek adımları, petek yerleşimi.
 - Kullanıcının bölge renkleri ve vurgu rengi Kristal paletinin önüne geçer.
+- Dosyalar gerçek simgeleri ve küçük resimleriyle gösterilir. İlk sürümdeki geometrik tür şekillerini (altıgen klasör,
+  üçgen belge…) kullanıcı canlı görünce istemedi ("şekiller güzel olmadı, dosyalar önceki gibi"); kaldırıldı.
+  Geometri yalnızca çerçevede: kesik köşeli kartlar ve sekmeler, elmaslı yol zinciri, altıgen Giriş gözleri, disk halkaları.
 
 ## Consequences
 - Klasik görünüm değişmedi (ekran görüntüsüyle karşılaştırıldı). Boşta CPU iki arayüzde de %0 (10 sn ölçüm);

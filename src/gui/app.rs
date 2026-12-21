@@ -2693,7 +2693,7 @@ impl App {
             }
             let cur = tab.cursor.unwrap_or(0);
             let cur_i = cur as isize;
-            let grid = !matches!(view, ViewMode::Details | ViewMode::Content);
+            let grid = crate::gui::kristal::arrow_grid(self.settings.ui_style, view);
             let step: isize = match key {
                 Key::ArrowUp => {
                     if grid && !colmajor { -(cols as isize) } else { -1 }

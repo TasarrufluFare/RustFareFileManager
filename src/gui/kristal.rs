@@ -1,60 +1,9 @@
-//! Kristal arayüzü (ADR 0013): saf hesaplar. Geometri, dosya türü → şekil/renk, palet, görünüm kipi eşlemesi.
+//! Kristal arayüzü (ADR 0013): saf hesaplar. Geometri (kesik köşe, altıgen), palet, görünüm kipi eşlemesi.
+//! Dosyalar gerçek simgeleriyle gösterilir (kullanıcı geometrik tür şekillerini istemedi).
 
 use eframe::egui::{pos2, vec2, Color32, Pos2, Rect, Vec2};
 
-use crate::engine::fsops::{self, Entry};
 use crate::gui::app::ViewMode;
-
-/// Kartta ve listede gösterilen dosya türü sınıfı (şekil ve renk bundan gelir).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Dir,
-    Image,
-    Doc,
-    Text,
-    Archive,
-    App,
-    Other,
-}
-
-const IMAGE: &[&str] = &[
-    "jpg", "jpeg", "jfif", "png", "gif", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff", "ico", "svg", "raw", "cr2", "cr3", "nef", "arw", "dng",
-    "mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v", "flv", "mpg", "mpeg",
-];
-const DOC: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "epub"];
-const APP: &[&str] = &["exe", "msi", "lnk", "url", "bat", "cmd", "appx", "msix"];
-
-pub fn kind_of(e: &Entry) -> Kind {
-    if e.is_dir {
-        return Kind::Dir;
-    }
-    let ext = e.ext.to_lowercase();
-    if IMAGE.contains(&ext.as_str()) {
-        Kind::Image
-    } else if DOC.contains(&ext.as_str()) {
-        Kind::Doc
-    } else if fsops::is_archive(&e.name.to_lowercase()) {
-        Kind::Archive
-    } else if APP.contains(&ext.as_str()) {
-        Kind::App
-    } else if fsops::is_text_ext(&ext) {
-        Kind::Text
-    } else {
-        Kind::Other
-    }
-}
-
-pub fn kind_color(k: Kind) -> Color32 {
-    match k {
-        Kind::Dir => Color32::from_rgb(0xf5, 0xc5, 0x42),
-        Kind::Image => Color32::from_rgb(0xff, 0x6f, 0xb1),
-        Kind::Doc => Color32::from_rgb(0xff, 0xb3, 0x47),
-        Kind::Text => Color32::from_rgb(0x7c, 0xe3, 0x8b),
-        Kind::Archive => Color32::from_rgb(0xb1, 0x8c, 0xff),
-        Kind::App => Color32::from_rgb(0x6f, 0xb8, 0xff),
-        Kind::Other => Color32::from_rgb(0x9a, 0xa5, 0xb1),
-    }
-}
 
 /// Sol üst ve sağ alt köşesi `k` kadar kesik dikdörtgen: 6 nokta, saat yönünde, sol üst kesikten başlar.
 pub fn cut_corners(r: Rect, k: f32) -> Vec<Pos2> {
@@ -171,6 +120,19 @@ pub fn card_size(s: CardSize) -> Vec2 {
     }
 }
 
+/// Sıralama başlığının yazı rengi: etkin olan ana yazı rengi (vurgu açık temada okunmuyordu), diğerleri ikincil.
+pub fn sort_label_color(p: &Palette, active: bool) -> Color32 {
+    if active { p.text } else { p.text_weak }
+}
+
+/// Ok tuşları iki boyutlu mu gezer (satır/sütun)? Klasik kural aynen; Kristal'de kart kipinde evet, listede hayır.
+pub fn arrow_grid(style: crate::gui::app::UiStyle, v: ViewMode) -> bool {
+    match style {
+        crate::gui::app::UiStyle::Kristal => kmode(v) != KMode::List,
+        crate::gui::app::UiStyle::Classic => !matches!(v, ViewMode::Details | ViewMode::Content),
+    }
+}
+
 /// Izgara düğmesi: zaten kart kipindeyse aynı kip (hatırlanan boyut korunur), değilse büyük kart.
 pub fn grid_button(v: ViewMode) -> ViewMode {
     if kmode(v) == KMode::List { ViewMode::Large } else { v }
@@ -207,29 +169,8 @@ pub fn fit_name(name: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::fsops::Entry;
     use crate::gui::app::ViewMode;
     use eframe::egui::{pos2, vec2, Color32, Rect};
-
-    fn entry(name: &str, dir: bool) -> Entry {
-        let mut e = crate::engine::fsops::entry_from_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        e.name = name.into();
-        e.ext = crate::engine::fsops::ext_of(name);
-        e.is_dir = dir;
-        e
-    }
-
-    #[test]
-    fn kinds_by_extension() {
-        assert_eq!(kind_of(&entry("a.JPG", false)), Kind::Image);
-        assert_eq!(kind_of(&entry("b.pdf", false)), Kind::Doc);
-        assert_eq!(kind_of(&entry("c.rs", false)), Kind::Text);
-        assert_eq!(kind_of(&entry("d.7z", false)), Kind::Archive);
-        assert_eq!(kind_of(&entry("e.tar.gz", false)), Kind::Archive);
-        assert_eq!(kind_of(&entry("f.exe", false)), Kind::App);
-        assert_eq!(kind_of(&entry("g.xyz", false)), Kind::Other);
-        assert_eq!(kind_of(&entry("klasör", true)), Kind::Dir);
-    }
 
     #[test]
     fn cut_corners_has_six_points_inside_rect() {
@@ -271,6 +212,26 @@ mod tests {
         assert_eq!(wheel_step(ViewMode::Large, true), ViewMode::Large);
         assert_eq!(wheel_step(ViewMode::Tiles, false), ViewMode::Small);
         assert_eq!(wheel_step(ViewMode::Small, false), ViewMode::Details);
+    }
+
+    #[test]
+    fn arrows_move_in_two_dimensions_on_kristal_cards() {
+        use crate::gui::app::UiStyle;
+        assert!(arrow_grid(UiStyle::Kristal, ViewMode::Content), "Kristal'de İçerik = orta kartlar, çok sütun");
+        assert!(arrow_grid(UiStyle::Kristal, ViewMode::Tiles));
+        assert!(!arrow_grid(UiStyle::Kristal, ViewMode::List), "Kristal liste tek sütun");
+        assert!(!arrow_grid(UiStyle::Kristal, ViewMode::Details));
+        assert!(!arrow_grid(UiStyle::Classic, ViewMode::Content), "Klasik değişmez");
+        assert!(arrow_grid(UiStyle::Classic, ViewMode::List), "Klasik liste sütun yönlü ızgara");
+    }
+
+    #[test]
+    fn active_sort_label_is_readable() {
+        for dark in [true, false] {
+            let p = palette(dark, None);
+            assert!(contrast(sort_label_color(&p, true), p.bg_inner) >= 4.5, "dark={dark}");
+            assert!(contrast(sort_label_color(&p, false), p.bg_inner) >= 3.0, "dark={dark}");
+        }
     }
 
     #[test]

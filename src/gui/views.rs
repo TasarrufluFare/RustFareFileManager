@@ -152,27 +152,6 @@ impl Lay {
     }
 }
 
-/// Tür şekli: klasör altıgen, görüntü daire, belge üçgen, metin eğik kare, arşiv elmas, uygulama beşgen, diğer kare.
-pub fn kristal_shape(p: &egui::Painter, k: kristal::Kind, c: egui::Pos2, r: f32, alpha: f32) {
-    use kristal::Kind;
-    let col = kristal::kind_color(k).gamma_multiply(alpha);
-    let fill = col.gamma_multiply(0.16);
-    let stroke = egui::Stroke::new((r / 9.0).clamp(1.2, 2.5), col);
-    let pts = match k {
-        Kind::Image => {
-            p.circle(c, r * 0.92, fill, stroke);
-            return;
-        }
-        Kind::Dir => kristal::hex_flat(c, r),
-        Kind::Doc => kristal::regular(3, c + vec2(0.0, r * 0.12), r * 1.05, -90.0),
-        Kind::Text => kristal::regular(4, c, r * 0.95, -45.0),
-        Kind::Archive => kristal::regular(4, c, r, -90.0),
-        Kind::App => kristal::regular(5, c, r, -90.0),
-        Kind::Other => kristal::regular(4, c, r * 0.85, 45.0),
-    };
-    p.add(egui::Shape::convex_polygon(pts, fill, stroke));
-}
-
 fn col_sort_key(c: usize) -> Option<SortKey> {
     match c {
         0 => Some(SortKey::Name),
@@ -646,13 +625,7 @@ impl App {
                         }
                         0 => {
                             let ir = Rect::from_center_size(pos2(cr.left() + 12.0, cr.center().y), vec2(18.0, 18.0));
-                            if kristal {
-                                let k = kristal::kind_of(e);
-                                kristal_shape(ui.painter(), k, ir.center(), 8.0, if dim { 0.5 } else { 1.0 });
-                                badge(ir, 5.0);
-                            } else {
-                                draw_icon(self, ir, 18.0);
-                            }
+                            draw_icon(self, ir, 18.0);
                             if !renaming {
                                 let gl = galley(ui, &name, font.clone(), text_color, w - 34.0, 1);
                                 ui.painter().galley(pos2(cr.left() + 28.0, cr.center().y - gl.size().y / 2.0), gl, text_color);
@@ -680,7 +653,7 @@ impl App {
                                 // Boyut çubuğu (logaritmik): büyük dosyalar tek bakışta.
                                 let bw = (((e.size as f32 / 1000.0) + 1.0).log10() * 12.0).clamp(2.0, (w - 70.0).max(10.0) * 0.5);
                                 let y = cr.center().y;
-                                let c0 = kristal::kind_color(kristal::kind_of(e));
+                                let c0 = kristal::palette(dark, self.settings.accent).accent;
                                 ui.painter().rect_filled(Rect::from_min_size(pos2(cr.left() + 6.0, y - 2.0), vec2(bw, 4.0)), 2.0, c0.gamma_multiply(0.7));
                             }
                             ui.painter().galley(pos2(px, cr.center().y - gl.size().y / 2.0), gl, weak);
@@ -779,18 +752,15 @@ impl App {
         p.add(egui::Shape::convex_polygon(shape, fill, egui::Stroke::new(if focused { 2.0_f32 } else { 1.0 }, edge)));
         let dim = e.hidden() || self.cut_paths.contains(&e.path);
         let alpha = if dim { 0.5 } else { 1.0 };
-        let kind = kristal::kind_of(e);
-        let r = (card.width().min(card.height()) * 0.28).max(14.0);
+        // Gerçek dosya simgesi ya da küçük resim (klasikteki gibi), oranı korunarak.
+        let r = (card.width().min(card.height()) * 0.30).max(16.0);
         let c = pos2(card.center().x, card.top() + card.height() * 0.40);
-        let thumb = if kind == kristal::Kind::Image && self.settings.thumbnails { self.icons.entry_icon(e, r * 2.0, true) } else { None };
-        if let Some(t) = thumb {
+        let isz = (2.0 * r).round();
+        if let Some(t) = self.icons.entry_icon(e, isz, self.settings.thumbnails) {
             let ts = ui.ctx().tex_manager().read().meta(t).map(|m| m.size).unwrap_or([1, 1]);
-            let s = (2.0 * r * 0.95) / (ts[0].max(ts[1]) as f32).max(1.0);
+            let s = isz / (ts[0].max(ts[1]) as f32).max(1.0);
             let ir = Rect::from_center_size(c, vec2(ts[0] as f32 * s, ts[1] as f32 * s));
             p.image(t, ir, UV, Color32::WHITE.gamma_multiply(alpha));
-            p.circle_stroke(c, r, egui::Stroke::new(2.0_f32, kristal::kind_color(kind).gamma_multiply(alpha)));
-        } else {
-            kristal_shape(p, kind, c, r, alpha);
         }
         if let Some(s) = self.cloud.state(e) {
             crate::gui::cloud::paint_badge(p, pos2(c.x + r * 0.75, c.y + r * 0.75), 7.0, s, vis.dark_mode, self.has_icon_font);
@@ -817,9 +787,14 @@ impl App {
             ui.add_space(10.0);
             for (label, key) in [("AD", SortKey::Name), ("TARİH", SortKey::Modified), ("TÜR", SortKey::Type), ("BOYUT", SortKey::Size)] {
                 let on = self.settings.sort_key == key;
-                let text = if on { format!("{label} {}", if self.settings.sort_asc { "▲" } else { "▼" }) } else { label.to_string() };
-                let rt = RichText::new(text).size(11.0).strong().color(if on { pal.accent } else { pal.text_weak });
-                if ui.add(egui::Button::new(rt).frame(false)).clicked() {
+                // Etkin başlık ana yazı renginde (okunur), yön oku vurgu renginde.
+                let mut job = egui::text::LayoutJob::default();
+                let fmt = |c: Color32| egui::TextFormat { font_id: FontId::proportional(11.0), color: c, ..Default::default() };
+                job.append(label, 0.0, fmt(kristal::sort_label_color(&pal, on)));
+                if on {
+                    job.append(if self.settings.sort_asc { " ▲" } else { " ▼" }, 0.0, fmt(pal.accent));
+                }
+                if ui.add(egui::Button::new(job).frame(false)).clicked() {
                     self.actions.push(Action::SortBy(key));
                 }
                 ui.add_space(6.0);
@@ -1164,7 +1139,9 @@ impl App {
                     let fill = if sel { pal.accent.gamma_multiply(0.22) } else if resp.hovered() || drop { pal.accent.gamma_multiply(0.08) } else { pal.panel.gamma_multiply(0.85) };
                     let stroke = egui::Stroke::new(if sel { 2.0_f32 } else { 1.2 }, if sel || drop { pal.accent } else { pal.edge });
                     p.add(egui::Shape::convex_polygon(kristal::hex_flat(c, r - 2.0), fill, stroke));
-                    kristal_shape(p, kristal::Kind::Dir, c - vec2(0.0, 13.0), 11.0, 1.0);
+                    if let Some(t) = self.icons.get(&IconKey::Thumb { path: e.path.clone(), size: 96 }) {
+                        p.image(t, Rect::from_center_size(c - vec2(0.0, 12.0), vec2(30.0, 30.0)), UV, Color32::WHITE);
+                    }
                     let gl = galley_centered(ui, &e.name, FontId::proportional(12.0), pal.text, 1.5 * r, 1);
                     p.galley(pos2(c.x, c.y + 8.0), gl, pal.text);
                     let resp = resp.on_hover_text(e.path.display().to_string());
