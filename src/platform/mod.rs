@@ -3,6 +3,7 @@
 //! (`jumplist`) ve dosya açma (`launch`).
 
 pub mod jumplist;
+pub mod fastrecycle;
 pub mod launch;
 pub mod shellwatch;
 pub mod tray;

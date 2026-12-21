@@ -151,8 +151,10 @@ pub fn do_trash(paths: Vec<PathBuf>) -> impl FnOnce(&Progress) -> JobOutput + Se
     move |p| {
         let mut out = JobOutput::new();
         p.total_items.store(paths.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        let mut trashed = Vec::new();
-        for path in &paths {
+        // Önce tek adımlık hızlı yol (ADR 0009); emin olunamayanlar Windows'un motoruna kalır.
+        let (mut trashed, rest) = crate::platform::fastrecycle::recycle(&paths);
+        p.done_items.fetch_add(trashed.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        for path in &rest {
             if p.cancelled() {
                 break;
             }
