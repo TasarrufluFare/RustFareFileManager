@@ -151,6 +151,8 @@ pub struct Settings {
     pub search_popup_top: bool,
     /// Arama penceresinde sabitlenmiş uygulama/dosya/klasörler (uygulamalar `shell:AppsFolder\…`).
     pub search_pins: Vec<PathBuf>,
+    /// Arama penceresinde hangi aramada neyin açıldığı; sık seçilen üste çıkar (en yenisi sonda).
+    pub search_picks: Vec<crate::gui::search_popup::SearchPick>,
     /// Arama penceresinde vurgu renginde neon parıltı.
     pub search_neon: bool,
     /// Neon parıltının yoğunluğu (0–1).
@@ -326,6 +328,7 @@ impl Default for Settings {
             dialog_auto: false,
             search_popup_top: false,
             search_pins: Vec::new(),
+            search_picks: Vec::new(),
             search_neon: true,
             search_neon_strength: 0.6,
             search_corner_radius: 12,

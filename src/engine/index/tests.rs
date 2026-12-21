@@ -144,3 +144,29 @@ fn memory_per_item() {
     let per = test_api::mem_bytes(&d) as f64 / d.len() as f64;
     eprintln!("bellek: {:.1} MB, öğe başına {per:.1} bayt", test_api::mem_bytes(&d) as f64 / 1048576.0);
 }
+
+#[test]
+fn relevance_prefers_exact_then_start_then_word_start() {
+    use crate::engine::index::relevance;
+    let r = |n: &str| relevance(n, "rapor");
+    assert!(r("rapor") > r("rapor.pdf"));
+    assert!(r("rapor.pdf") > r("rapor 2019.pdf"));
+    assert!(r("rapor 2019.pdf") > r("eski rapor.pdf"), "baştan > kelime başı");
+    assert!(r("eski rapor.pdf") > r("eskirapor.pdf"), "kelime başı > içinde");
+    assert!(r("rapor_a.txt") > r("rapor_uzun_bir_ad.txt"), "kısa ad önde");
+}
+
+#[test]
+fn ranked_query_keeps_the_best_even_past_the_cap() {
+    let sb = Sandbox::new("rank");
+    for i in 0..30 {
+        let p = sb.root.join(format!("a{i:02}")).join(format!("eski_notlar_{i}.txt"));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, b"x").unwrap();
+    }
+    fs::write(sb.root.join("notlar.txt"), b"x").unwrap();
+    let d = test_api::build(std::slice::from_ref(&sb.root), &[]);
+    let top = test_api::find_ranked(&d, "notlar", 3);
+    assert_eq!(top.len(), 3);
+    assert_eq!(top[0], "notlar.txt", "tam ad, dizinde en sonda olsa da ilk sırada");
+}

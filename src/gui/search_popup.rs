@@ -69,11 +69,55 @@ fn is_app(p: &Path) -> bool {
     p.to_string_lossy().starts_with("shell:AppsFolder\\")
 }
 
-/// Ad içinde büyük/küçük harf duyarsız arama. Türkçe İ/ı/I/i aynı sayılır: `"İ".to_lowercase()`
-/// "i" + birleşik nokta (U+0307) verir; nokta atılır, ı da i'ye katlanır.
-fn matches(name: &str, q: &str) -> bool {
-    let fold = |s: &str| s.to_lowercase().replace('\u{307}', "").replace('ı', "i");
-    fold(name).contains(&fold(q))
+/// Büyük/küçük harf ve Türkçe İ/ı/I/i farkını siler: `"İ".to_lowercase()` "i" + birleşik nokta (U+0307)
+/// verir; nokta atılır, ı da i'ye katlanır.
+fn fold(s: &str) -> String {
+    s.to_lowercase().replace('\u{307}', "").replace('ı', "i")
+}
+
+/// Arama penceresinde bir seçim: bu aramada bu hedef kaç kez açıldı (Flow Launcher'ın `UserSelectedRecord` fikri).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SearchPick {
+    pub query: String,
+    pub target: PathBuf,
+    pub count: u32,
+}
+
+/// Saklanan en fazla seçim; aşılınca en eskisi düşer.
+const PICKS_MAX: usize = 300;
+
+/// `query` aramasında `target` açıldı: sayacını artırır ve en yeniye taşır.
+fn record_pick(picks: &mut Vec<SearchPick>, query: &str, target: &Path) {
+    let query = fold(query.trim());
+    if query.is_empty() {
+        return;
+    }
+    let count = match picks.iter().position(|p| p.query == query && p.target == target) {
+        Some(i) => picks.remove(i).count + 1,
+        None => 1,
+    };
+    picks.push(SearchPick { query, target: target.to_path_buf(), count });
+    if picks.len() > PICKS_MAX {
+        picks.remove(0);
+    }
+}
+
+/// Hedef başına öne alma puanı: aynı aramada seçildiyse 4×, biri ötekinin başıysa ("rap" / "rapor") 2×, başka bir
+/// aramada seçildiyse 1× sayısı.
+fn pick_boosts<'a>(picks: &'a [SearchPick], q: &str) -> HashMap<&'a Path, u32> {
+    let q = fold(q.trim());
+    let mut m: HashMap<&Path, u32> = HashMap::new();
+    for p in picks {
+        let w = if p.query == q {
+            4
+        } else if p.query.starts_with(&q) || q.starts_with(&p.query) {
+            2
+        } else {
+            1
+        };
+        *m.entry(p.target.as_path()).or_default() += w * p.count;
+    }
+    m
 }
 
 // ---------------------------------------------------------------------------
@@ -326,8 +370,22 @@ impl App {
             let rest = self.recent.iter().filter_map(|e| targets.get(&e.path)).take(RECENT_COUNT).map(|t| Item::from_path(t, None)).collect();
             Lists { pins, apps: all_apps, rest }
         } else {
-            let apps = all_apps.into_iter().filter(|a| matches(&a.name, q)).take(APP_MATCHES).collect();
-            let rest = self.search_popup.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| Item::from_path(&e.path, Some(e.is_dir))).collect()).unwrap_or_default();
+            // Sıra: önce sık seçilenler, sonra ada uyum (dizin sonuçları dizinden zaten uyuma göre gelir).
+            let boost = pick_boosts(&self.settings.search_picks, q);
+            let fq = fold(q);
+            let mut apps: Vec<(u32, u32, Item)> = all_apps
+                .into_iter()
+                .filter_map(|a| {
+                    let n = fold(&a.name);
+                    n.contains(&fq).then(|| (boost.get(a.target.as_path()).copied().unwrap_or(0), index::relevance(&n, &fq), a))
+                })
+                .collect();
+            apps.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+            let apps = apps.into_iter().take(APP_MATCHES).map(|t| t.2).collect();
+            let mut rest: Vec<Item> = self.search_popup.handle.as_ref().map(|h| h.results.lock().unwrap().iter().map(|e| Item::from_path(&e.path, Some(e.is_dir))).collect()).unwrap_or_default();
+            if !boost.is_empty() {
+                rest.sort_by_key(|i| std::cmp::Reverse(boost.get(i.target.as_path()).copied().unwrap_or(0)));
+            }
             Lists { pins: Vec::new(), apps, rest }
         }
     }
@@ -398,18 +456,21 @@ impl App {
                 return;
             }
             Action::Close => {}
-            Action::Open(item) => match item.kind {
-                Kind::App => {
-                    if let Err(e) = win::open(&item.target) {
-                        self.error(format!("Açılamadı: {e}"));
+            Action::Open(item) => {
+                record_pick(&mut self.settings.search_picks, &self.search_popup.text, &item.target);
+                match item.kind {
+                    Kind::App => {
+                        if let Err(e) = win::open(&item.target) {
+                            self.error(format!("Açılamadı: {e}"));
+                        }
                     }
+                    Kind::Dir => {
+                        self.new_tab(Loc::Dir(item.target));
+                        crate::platform::tray::show_main();
+                    }
+                    Kind::File => self.open_entry(&item.target, false),
                 }
-                Kind::Dir => {
-                    self.new_tab(Loc::Dir(item.target));
-                    crate::platform::tray::show_main();
-                }
-                Kind::File => self.open_entry(&item.target, false),
-            },
+            }
             Action::Reveal(path) => {
                 if let Some(dir) = path.parent().map(|d| d.to_path_buf()) {
                     self.new_tab(Loc::Dir(dir));
@@ -747,6 +808,26 @@ mod tests {
     }
 
     #[test]
+    fn picks_count_move_to_newest_and_boost_by_query() {
+        let mut picks = Vec::new();
+        let (a, b) = (Path::new(r"C:\a.txt"), Path::new(r"C:\b.txt"));
+        record_pick(&mut picks, " Rapor ", a);
+        record_pick(&mut picks, "rapor", b);
+        record_pick(&mut picks, "RAPOR", a);
+        record_pick(&mut picks, "", a);
+        assert_eq!(picks.len(), 2, "boş arama kaydedilmez; aynı arama+hedef birleşir");
+        assert_eq!((picks[1].target.as_path(), picks[1].count), (a, 2), "en yenisi sonda");
+        let m = pick_boosts(&picks, "rapor");
+        assert_eq!((m[a], m[b]), (8, 4));
+        assert_eq!(pick_boosts(&picks, "rap")[a], 4, "yazarken baş eşleşmesi de sayılır");
+        assert_eq!(pick_boosts(&picks, "fatura")[a], 2);
+        for i in 0..PICKS_MAX + 5 {
+            record_pick(&mut picks, &format!("q{i}"), a);
+        }
+        assert_eq!(picks.len(), PICKS_MAX);
+    }
+
+    #[test]
     fn selection_walks_pins_then_apps_then_rest() {
         let it = |n: &str| Item { name: n.into(), sub: String::new(), target: PathBuf::from(n), kind: Kind::File };
         let l = Lists { pins: vec![it("p")], apps: vec![it("a1"), it("a2")], rest: vec![it("r")] };
@@ -757,9 +838,9 @@ mod tests {
 
     #[test]
     fn app_match_ignores_case_including_turkish() {
-        assert!(matches("Hesap Makinesi", "makine"));
-        assert!(matches("İnternet Seçenekleri", "internet"));
-        assert!(matches("Işık", "işik"));
+        assert!(fold("Hesap Makinesi").contains(&fold("makine")));
+        assert!(fold("İnternet Seçenekleri").contains(&fold("internet")));
+        assert!(fold("Işık").contains(&fold("işik")));
         assert!(is_app(Path::new("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")));
         assert!(!is_app(Path::new("C:\\Windows")));
     }

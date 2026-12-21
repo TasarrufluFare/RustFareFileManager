@@ -483,6 +483,35 @@ impl Term {
 
 pub struct Query {
     terms: Vec<Term>,
+    /// Sıralamada kullanılan ilk düz ad terimi (küçük harf).
+    rank: Option<String>,
+}
+
+/// Bir adın arama metnine ne kadar uyduğu (büyük = daha iyi). `lname` ve `q` küçük harf.
+/// Tam ad > uzantısız ad > baştan > kelime başından > içinde; kısa adlar biraz öne.
+/// Fikir: Flow Launcher `StringMatcher` (MIT) puanlaması; kod bizim.
+pub fn relevance(lname: &str, q: &str) -> u32 {
+    if q.is_empty() {
+        return 0;
+    }
+    let stem = match lname.rfind('.') {
+        Some(i) if i > 0 => &lname[..i],
+        _ => lname,
+    };
+    let base = if lname == q {
+        1000
+    } else if stem == q {
+        900
+    } else if lname.starts_with(q) {
+        700
+    } else if lname.match_indices(q).any(|(i, _)| lname[..i].ends_with([' ', '-', '_', '.', '(', '[', '+'])) {
+        500
+    } else if lname.contains(q) {
+        300
+    } else {
+        100
+    };
+    base + 100 - (lname.len().saturating_sub(q.len())).min(100) as u32
 }
 
 fn tokenize(q: &str) -> Vec<String> {
@@ -535,7 +564,12 @@ impl Query {
         }
         // Ucuz terimler önce, tam yol gerektirenler en sona.
         terms.sort_by_key(|t| t.is_path());
-        Query { terms }
+        let rank = terms.iter().find_map(|t| match &t.kind {
+            Kind::Sub(s) if !t.neg => Some(s.clone()),
+            Kind::Wild(p) if !t.neg => Some(p.replace(['*', '?'], "")).filter(|s| !s.is_empty()),
+            _ => None,
+        });
+        Query { terms, rank }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -610,6 +644,18 @@ pub struct QueryResult {
     pub total: usize,
 }
 
+/// En büyük `cap` öğeyi tutar (sırasız), doğrusal zamanda.
+fn keep_best<T: Ord>(v: &mut Vec<T>, cap: usize) {
+    if v.len() > cap {
+        if cap == 0 {
+            v.clear();
+            return;
+        }
+        v.select_nth_unstable_by(cap - 1, |a, b| b.cmp(a));
+        v.truncate(cap);
+    }
+}
+
 fn query_data(d: &IndexData, q: &Query, cap: usize, cancel: &AtomicBool) -> (Vec<u32>, usize) {
     let n = d.nodes.len();
     if n == 0 || q.is_empty() {
@@ -617,13 +663,14 @@ fn query_data(d: &IndexData, q: &Query, cap: usize, cancel: &AtomicBool) -> (Vec
     }
     let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).clamp(1, 16);
     let chunk = n.div_ceil(threads).max(1);
-    let parts: Vec<(Vec<u32>, usize)> = std::thread::scope(|sc| {
+    let parts: Vec<(Vec<(u32, std::cmp::Reverse<u32>)>, usize)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..n)
             .step_by(chunk)
             .map(|start| {
                 sc.spawn(move || {
                     let end = (start + chunk).min(n);
-                    let mut hits = Vec::new();
+                    // (puan, ters sıra): büyük olan daha iyi; en iyi `cap` tanesi sonda seçilir.
+                    let mut hits: Vec<(u32, std::cmp::Reverse<u32>)> = Vec::new();
                     let mut count = 0usize;
                     let mut buf = String::with_capacity(64);
                     for i in start..end {
@@ -639,11 +686,14 @@ fn query_data(d: &IndexData, q: &Query, cap: usize, cancel: &AtomicBool) -> (Vec
                         let lname = d.lower_into(id, &mut buf);
                         if q.matches(lname, is_dir, &mut || d.build_path(id, true)) {
                             count += 1;
-                            if hits.len() < cap {
-                                hits.push(id);
+                            if hits.len() >= cap && q.rank.is_none() {
+                                continue;
                             }
+                            let score = q.rank.as_deref().map_or(0, |r| relevance(lname, r));
+                            hits.push((score, std::cmp::Reverse(id)));
                         }
                     }
+                    keep_best(&mut hits, cap);
                     (hits, count)
                 })
             })
@@ -651,15 +701,11 @@ fn query_data(d: &IndexData, q: &Query, cap: usize, cancel: &AtomicBool) -> (Vec
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
     let total = parts.iter().map(|p| p.1).sum();
-    let mut out = Vec::with_capacity(cap.min(total));
-    for (hits, _) in parts {
-        let room = cap - out.len();
-        out.extend(hits.into_iter().take(room));
-        if out.len() >= cap {
-            break;
-        }
-    }
-    (out, total)
+    // Puana göre (büyükten küçüğe), eşitlikte dizin sırasıyla.
+    let mut all: Vec<(u32, std::cmp::Reverse<u32>)> = parts.into_iter().flat_map(|p| p.0).collect();
+    keep_best(&mut all, cap);
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    (all.into_iter().map(|(_, std::cmp::Reverse(id))| id).collect(), total)
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,6 +1233,12 @@ pub(crate) mod test_api {
         let mut v: Vec<String> = ids.into_iter().map(|i| d.path(i)).collect();
         v.sort();
         (v, total)
+    }
+
+    /// Sıralı sorgu: en çok `cap` sonuç, sıralama motorun verdiği gibi.
+    pub fn find_ranked(d: &IndexData, q: &str, cap: usize) -> Vec<String> {
+        let (ids, _) = query_data(d, &Query::parse(q), cap, &AtomicBool::new(false));
+        ids.into_iter().map(|i| d.path(i).rsplit('\\').next().unwrap_or("").to_string()).collect()
     }
 
     /// Diske dokunmadan bellekte `n` öğelik yapay dizin (hız ölçümü için).
