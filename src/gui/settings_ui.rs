@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, RichText};
 
-use crate::gui::app::{App, Backdrop, Settings, StartLoc, ViewMode};
+use crate::gui::app::{App, Backdrop, Settings, StartLoc, UiStyle, ViewMode};
 
 const ACCENTS: [(&str, [u8; 3]); 8] = [
     ("Windows mavisi", [0, 95, 184]),
@@ -89,6 +89,12 @@ impl App {
     }
 
     fn settings_appearance(&mut self, ui: &mut egui::Ui) {
+        Self::section(ui, "Arayüz");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut self.settings.ui_style, UiStyle::Classic, "Klasik");
+            ui.radio_value(&mut self.settings.ui_style, UiStyle::Kristal, "Kristal (geometrik)");
+        });
+        ui.weak("Kristal: kesik köşeli kartlar, altıgen Giriş ekranı, disk halkaları. Bütün özellikler ve kısayollar aynı.");
         Self::section(ui, "Tema");
         ui.horizontal(|ui| {
             let mut t = match self.settings.dark {
@@ -757,5 +763,16 @@ impl App {
             self.settings.colors = crate::gui::colors::Colors { tint_strength: 0.35, ..Default::default() };
             self.settings.accent = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::gui::app::{Settings, UiStyle};
+
+    /// Eski ayar dosyaları (alanı olmayan) yapı düzeyindeki `#[serde(default)]` ile bu varsayılanı alır.
+    #[test]
+    fn default_ui_style_is_classic() {
+        assert_eq!(Settings::default().ui_style, UiStyle::Classic);
     }
 }

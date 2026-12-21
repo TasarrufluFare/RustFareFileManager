@@ -75,9 +75,19 @@ pub const COLS: usize = 7;
 pub const COL_NAMES: [&str; COLS] =
     ["Ad", "Değiştirme tarihi", "Tür", "Boyut", "Oluşturma tarihi", "Öznitelikler", "Klasör"];
 
+/// Arayüz biçimi (Ayarlar → Görünüm). Kristal: geometrik görünüm (ADR 0013); özellikler ortak.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiStyle {
+    #[default]
+    Classic,
+    Kristal,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Arayüz biçimi: Klasik ya da Kristal.
+    pub ui_style: UiStyle,
     pub pinned: Vec<PathBuf>,
     pub view: ViewMode,
     pub show_hidden: bool,
@@ -332,6 +342,7 @@ impl Default for Settings {
             search_popup_top: false,
             search_pins: Vec::new(),
             search_picks: Vec::new(),
+            ui_style: UiStyle::Classic,
             search_neon: true,
             search_neon_strength: 0.6,
             search_corner_radius: 12,
