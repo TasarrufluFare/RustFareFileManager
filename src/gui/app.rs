@@ -75,9 +75,19 @@ pub const COLS: usize = 7;
 pub const COL_NAMES: [&str; COLS] =
     ["Ad", "Değiştirme tarihi", "Tür", "Boyut", "Oluşturma tarihi", "Öznitelikler", "Klasör"];
 
+/// Arayüz biçimi (Ayarlar → Görünüm). Kristal: geometrik görünüm (ADR 0013); özellikler ortak.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiStyle {
+    #[default]
+    Classic,
+    Kristal,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Arayüz biçimi: Klasik ya da Kristal.
+    pub ui_style: UiStyle,
     pub pinned: Vec<PathBuf>,
     pub view: ViewMode,
     pub show_hidden: bool,
@@ -332,6 +342,7 @@ impl Default for Settings {
             search_popup_top: false,
             search_pins: Vec::new(),
             search_picks: Vec::new(),
+            ui_style: UiStyle::Classic,
             search_neon: true,
             search_neon_strength: 0.6,
             search_corner_radius: 12,
@@ -761,6 +772,10 @@ pub struct App {
     pub split: Option<[usize; 2]>,
     /// Bölünmüş görünümde etkin sekmenin olduğu taraf (0 sol, 1 sağ).
     pub split_side: usize,
+    /// Kristal HUD'una tıklandı: İşlemler penceresini öne getir.
+    pub jobs_raise: bool,
+    /// Ayarlar penceresinin en üste kaydırıldığı sekme (açılınca/sekme değişince sıfırlanır).
+    pub settings_scrolled_for: Option<u8>,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
@@ -870,6 +885,8 @@ impl App {
             quick_look: false,
             split: None,
             split_side: 0,
+            jobs_raise: false,
+            settings_scrolled_for: None,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
@@ -2676,7 +2693,7 @@ impl App {
             }
             let cur = tab.cursor.unwrap_or(0);
             let cur_i = cur as isize;
-            let grid = !matches!(view, ViewMode::Details | ViewMode::Content);
+            let grid = crate::gui::kristal::arrow_grid(self.settings.ui_style, view);
             let step: isize = match key {
                 Key::ArrowUp => {
                     if grid && !colmajor { -(cols as isize) } else { -1 }
@@ -3126,7 +3143,7 @@ impl App {
     fn apply_visual_settings(&mut self, ctx: &egui::Context) {
         let st = &self.settings;
         let dark = ctx.theme() == egui::Theme::Dark;
-        let sig = format!("{:.3}|{:?}|{}|{}|{}|{}|{:?}", st.panel_opacity, st.accent, st.corner_radius, dark, st.readability, st.transparent(), st.colors);
+        let sig = format!("{:.3}|{:?}|{}|{}|{}|{}|{:?}|{:?}", st.panel_opacity, st.accent, st.corner_radius, dark, st.readability, st.transparent(), st.colors, st.ui_style);
         if sig != self.applied_style {
             apply_style(ctx, st);
             self.applied_style = sig;
@@ -3291,9 +3308,14 @@ impl eframe::App for App {
                     ViewMode::Large,
                     ViewMode::ExtraLarge,
                 ];
-                let cur = order.iter().position(|v| *v == self.settings.view).unwrap_or(0) as isize;
-                let next = (cur + if zoom_delta > 0.0 { 1 } else { -1 }).clamp(0, order.len() as isize - 1);
-                self.settings.view = order[next as usize];
+                if self.settings.ui_style == UiStyle::Kristal {
+                    // Kristal: yalnızca farklı görünen adımlar.
+                    self.settings.view = crate::gui::kristal::wheel_step(self.settings.view, zoom_delta > 0.0);
+                } else {
+                    let cur = order.iter().position(|v| *v == self.settings.view).unwrap_or(0) as isize;
+                    let next = (cur + if zoom_delta > 0.0 { 1 } else { -1 }).clamp(0, order.len() as isize - 1);
+                    self.settings.view = order[next as usize];
+                }
             }
         }
 
@@ -3407,7 +3429,11 @@ pub fn normalize_path(p: &Path) -> PathBuf {
 pub fn apply_style(ctx: &egui::Context, st: &Settings) {
     let panel_alpha = (st.panel_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
     let radius = st.corner_radius;
-    let custom_accent = st.accent;
+    // Kristal'de vurgu rengi ayarlanmamışsa Kristal'in turkuazı (paletle aynı).
+    let custom_accent = match (st.accent, st.ui_style) {
+        (None, UiStyle::Kristal) => Some([0x22, 0xd3, 0xa6]),
+        (a, _) => a,
+    };
     let boost = st.readability && st.transparent();
     for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
     ctx.style_mut_of(theme, |style| {

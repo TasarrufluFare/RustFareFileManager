@@ -21,3 +21,6 @@ Kodda ve dokümanlarda bu adları aynen kullan. Tanım değişirse burayı ve il
 | **seçim kipi (pick)** | `App::pick`, `shellwatch::pick_send` | Başka programın Aç/Kaydet penceresi için dosyayı Gezgin Fare'de seçip o pencereye gönderme. |
 | **Burst** | `src/gui/burst.rs` | Arama penceresi kapanırken pikselleri ekrana saçılan animasyon (ayardan kapatılabilir). |
 | **Gezgin Ara** | `win::create_search_shortcut`, `--search` | Görev çubuğuna sabitlenen ayrı büyüteç düğmesi; çalışan Gezgin Fare'de arama penceresini açar (ADR 0007). |
+| **UiStyle** | `app::UiStyle`, `Settings::ui_style` | Arayüz biçimi: Klasik (varsayılan) ya da Kristal; Ayarlar → Görünüm → Arayüz. |
+| **Kristal** | `src/gui/kristal.rs` + `UiStyle::Kristal` dalları (`views.rs`, `ui.rs`, `colors.rs`) | Geometrik arayüz: kesik köşeli kartlar, tür şekilleri, altıgen Giriş peteği, disk halkaları, HUD (ADR 0013). Etkileşim klasikle ortak. |
+| **KMode** | `kristal::kmode` | Kristal'in iki kipi (liste / kart boyutu); mevcut `ViewMode`'dan türetilir. |

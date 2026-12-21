@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Galley, Rect, RichText, Sense, Vec2};
 
-use crate::gui::app::{Action, App, DragPaths, Loc, ViewMode, COLS, COL_NAMES};
+use crate::gui::app::{Action, App, DragPaths, Loc, UiStyle, ViewMode, COLS, COL_NAMES};
+use crate::gui::kristal;
 use crate::engine::fsops::{self, Entry, SortKey};
 use crate::gui::icons::IconKey;
 use crate::gui::ui::{drop_mode, g};
@@ -49,9 +50,13 @@ struct Lay {
 }
 
 impl Lay {
-    fn new(view: ViewMode, n: usize, avail: Vec2, details_w: f32, row_h: f32, groups: &[(usize, String)]) -> Self {
+    fn new(view: ViewMode, n: usize, avail: Vec2, details_w: f32, row_h: f32, groups: &[(usize, String)], style: UiStyle) -> Self {
         let pad = 4.0;
-        let (cell, column_major) = match view {
+        let kristal = style == UiStyle::Kristal;
+        let (cell, column_major) = match (kristal, kristal::kmode(view)) {
+            (true, kristal::KMode::Cards(s)) => (kristal::card_size(s) + vec2(10.0, 10.0), false),
+            (true, kristal::KMode::List) => (vec2(details_w, row_h), false),
+            _ => match view {
             ViewMode::Details => (vec2(details_w, row_h), false),
             ViewMode::List => (vec2(260.0, row_h), true),
             ViewMode::Small => (vec2(230.0, row_h), false),
@@ -60,13 +65,15 @@ impl Lay {
             ViewMode::ExtraLarge => (vec2(276.0, 304.0), false),
             ViewMode::Tiles => (vec2(290.0, 66.0), false),
             ViewMode::Content => (vec2((avail.x - 2.0 * pad).max(400.0), 64.0), false),
+            },
         };
         let (cols, rows) = if column_major {
             let rows = (((avail.y - 2.0 * pad - 14.0) / cell.y).floor() as usize).max(1);
             (n.div_ceil(rows).max(1), rows)
         } else {
             let cols = (((avail.x - 2.0 * pad) / cell.x).floor() as usize).max(1);
-            let cols = if matches!(view, ViewMode::Details | ViewMode::Content) { 1 } else { cols };
+            let one = if kristal { kristal::kmode(view) == kristal::KMode::List } else { matches!(view, ViewMode::Details | ViewMode::Content) };
+            let cols = if one { 1 } else { cols };
             (cols, n.div_ceil(cols))
         };
         let mut lay = Self { cell, cols, rows, n, column_major, pad, rects: None, headers: Vec::new(), end_y: 0.0 };
@@ -257,15 +264,22 @@ impl App {
             });
             return;
         }
-        let view = self.settings.view;
+        let style = self.settings.ui_style;
+        // Kristal listesi ayrıntılar düzeniyle çizilir; kart kipinde üstte sıralama başlıkları.
+        let view = match (style, kristal::kmode(self.settings.view)) {
+            (UiStyle::Kristal, kristal::KMode::List) => ViewMode::Details,
+            _ => self.settings.view,
+        };
         if view == ViewMode::Details {
             self.details_header(ui);
+        } else if style == UiStyle::Kristal {
+            self.kristal_sort_header(ui);
         }
         let n = self.tabs[a].items.len();
         let avail = ui.available_size();
         let details_w: f32 = self.visible_cols().iter().map(|c| self.col_w(*c)).sum::<f32>() + 12.0;
         let groups = self.tabs[a].groups.clone();
-        let lay = Lay::new(view, n, avail, details_w, self.settings.row_height.clamp(18.0, 40.0), &groups);
+        let lay = Lay::new(view, n, avail, details_w, self.settings.row_height.clamp(18.0, 40.0), &groups, style);
         {
             let t = &mut self.tabs[a];
             t.grid_cols = lay.cols;
@@ -480,6 +494,11 @@ impl App {
 
     fn rename_editor(&mut self, ui: &mut egui::Ui, rect: Rect, view: ViewMode) {
         let a = self.active;
+        // Kristal kartında ad satırı kartın altında (kart boyutundan bağımsız).
+        let view = match (self.settings.ui_style, kristal::kmode(view)) {
+            (UiStyle::Kristal, kristal::KMode::Cards(_)) => ViewMode::Large,
+            _ => view,
+        };
         let id = egui::Id::new(("rename", a));
         let r = match view {
             ViewMode::Details | ViewMode::List | ViewMode::Small => {
@@ -527,10 +546,28 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     fn paint_item(&mut self, ui: &egui::Ui, rect: Rect, e: &Entry, view: ViewMode, cols: &[usize], selected: bool, hovered: bool, focused: bool) {
+        let kristal = self.settings.ui_style == UiStyle::Kristal;
+        if kristal {
+            if let kristal::KMode::Cards(_) = kristal::kmode(view) {
+                return self.paint_card(ui, rect, e, selected, hovered, focused);
+            }
+        }
         let vis = ui.visuals();
         let (sel_fill, hover_fill) = self.area_selection(crate::gui::colors::Area::Content, vis);
         let p = ui.painter();
-        if selected {
+        if kristal {
+            // Kristal liste satırı: kesik köşeli seçim/üzerine gelme zemini, odakta vurgu kenarı.
+            let pal = kristal::palette(vis.dark_mode, self.settings.accent);
+            let shape = kristal::cut_corners(rect.shrink2(vec2(2.0, 0.5)), 6.0);
+            if selected {
+                p.add(egui::Shape::convex_polygon(shape.clone(), pal.accent.gamma_multiply(0.22), egui::Stroke::NONE));
+            } else if hovered && self.settings.hover_highlight {
+                p.add(egui::Shape::convex_polygon(shape.clone(), pal.accent.gamma_multiply(0.08), egui::Stroke::NONE));
+            }
+            if focused {
+                p.add(egui::Shape::closed_line(shape, egui::Stroke::new(1.2_f32, pal.accent)));
+            }
+        } else if selected {
             p.rect_filled(rect, 3.0, sel_fill);
         } else if hovered && self.settings.hover_highlight {
             p.rect_filled(rect, 3.0, hover_fill);
@@ -612,6 +649,13 @@ impl App {
                             };
                             let gl = galley(ui, &s, small.clone(), weak, w - 12.0, 1);
                             let px = if c == 3 { cr.right() - 12.0 - gl.size().x } else { cr.left() + 6.0 };
+                            if kristal && c == 3 && !e.is_dir {
+                                // Boyut çubuğu (logaritmik): büyük dosyalar tek bakışta.
+                                let bw = (((e.size as f32 / 1000.0) + 1.0).log10() * 12.0).clamp(2.0, (w - 70.0).max(10.0) * 0.5);
+                                let y = cr.center().y;
+                                let c0 = kristal::palette(dark, self.settings.accent).accent;
+                                ui.painter().rect_filled(Rect::from_min_size(pos2(cr.left() + 6.0, y - 2.0), vec2(bw, 4.0)), 2.0, c0.gamma_multiply(0.7));
+                            }
                             ui.painter().galley(pos2(px, cr.center().y - gl.size().y / 2.0), gl, weak);
                         }
                     }
@@ -684,6 +728,79 @@ impl App {
 
     // -----------------------------------------------------------------------
     // Bağlam menüleri
+
+    /// Kristal kartı: kesik köşeli zemin, ortada tür şekli (görüntüde küçük resim), altta ad ve boyut.
+    fn paint_card(&mut self, ui: &egui::Ui, rect: Rect, e: &Entry, selected: bool, hovered: bool, focused: bool) {
+        let vis = ui.visuals();
+        let pal = kristal::palette(vis.dark_mode, self.settings.accent);
+        let card = rect.shrink(4.0);
+        let k = (card.width() * 0.12).clamp(8.0, 16.0);
+        let shape = kristal::cut_corners(card, k);
+        let p = ui.painter();
+        let fill = if selected {
+            pal.accent.gamma_multiply(0.22)
+        } else if hovered && self.settings.hover_highlight {
+            pal.panel.gamma_multiply(0.95).blend(pal.accent.gamma_multiply(0.06))
+        } else {
+            pal.panel.gamma_multiply(0.85)
+        };
+        let edge = if focused { pal.accent } else if selected { pal.accent.gamma_multiply(0.6) } else { pal.edge };
+        if focused {
+            // Durağan parıltı: dışa doğru iki yarı saydam çizgi.
+            p.add(egui::Shape::closed_line(kristal::cut_corners(card.expand(2.0), k + 1.0), egui::Stroke::new(3.0_f32, pal.accent.gamma_multiply(0.25))));
+        }
+        p.add(egui::Shape::convex_polygon(shape, fill, egui::Stroke::new(if focused { 2.0_f32 } else { 1.0 }, edge)));
+        let dim = e.hidden() || self.cut_paths.contains(&e.path);
+        let alpha = if dim { 0.5 } else { 1.0 };
+        // Gerçek dosya simgesi ya da küçük resim (klasikteki gibi), oranı korunarak.
+        let r = (card.width().min(card.height()) * 0.30).max(16.0);
+        let c = pos2(card.center().x, card.top() + card.height() * 0.40);
+        let isz = (2.0 * r).round();
+        if let Some(t) = self.icons.entry_icon(e, isz, self.settings.thumbnails) {
+            let ts = ui.ctx().tex_manager().read().meta(t).map(|m| m.size).unwrap_or([1, 1]);
+            let s = isz / (ts[0].max(ts[1]) as f32).max(1.0);
+            let ir = Rect::from_center_size(c, vec2(ts[0] as f32 * s, ts[1] as f32 * s));
+            p.image(t, ir, UV, Color32::WHITE.gamma_multiply(alpha));
+        }
+        if let Some(s) = self.cloud.state(e) {
+            crate::gui::cloud::paint_badge(p, pos2(c.x + r * 0.75, c.y + r * 0.75), 7.0, s, vis.dark_mode, self.has_icon_font);
+        }
+        if selected {
+            p.add(egui::Shape::convex_polygon(kristal::regular(4, pos2(card.right() - 12.0, card.top() + 12.0), 5.0, 0.0), pal.accent, egui::Stroke::NONE));
+        }
+        let renaming = self.tab().rename.as_ref().is_some_and(|rn| rn.path == e.path);
+        if !renaming {
+            let name_c = self.settings.name_color(e.is_dir, pal.text).gamma_multiply(alpha);
+            let gl = galley_centered(ui, &e.display_name(self.settings.show_ext), FontId::proportional(12.5), name_c, card.width() - 10.0, 1);
+            p.galley(pos2(card.center().x, card.bottom() - 38.0), gl, name_c);
+        }
+        let sub = if e.is_dir { App::type_name(e) } else { fsops::format_size(e.size) };
+        let weak = self.settings.secondary_color(pal.text_weak);
+        let gl = galley_centered(ui, &sub, FontId::proportional(10.5), weak, card.width() - 10.0, 1);
+        p.galley(pos2(card.center().x, card.bottom() - 19.0), gl, weak);
+    }
+
+    /// Kristal kart kipinde sıralama başlıkları: AD / TARİH / TÜR / BOYUT (etkin olan vurgulu, ok yönüyle).
+    fn kristal_sort_header(&mut self, ui: &mut egui::Ui) {
+        let pal = kristal::palette(ui.visuals().dark_mode, self.settings.accent);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            for (label, key) in [("AD", SortKey::Name), ("TARİH", SortKey::Modified), ("TÜR", SortKey::Type), ("BOYUT", SortKey::Size)] {
+                let on = self.settings.sort_key == key;
+                // Etkin başlık ana yazı renginde (okunur), yön oku vurgu renginde.
+                let mut job = egui::text::LayoutJob::default();
+                let fmt = |c: Color32| egui::TextFormat { font_id: FontId::proportional(11.0), color: c, ..Default::default() };
+                job.append(label, 0.0, fmt(kristal::sort_label_color(&pal, on)));
+                if on {
+                    job.append(if self.settings.sort_asc { " ▲" } else { " ▼" }, 0.0, fmt(pal.accent));
+                }
+                if ui.add(egui::Button::new(job).frame(false)).clicked() {
+                    self.actions.push(Action::SortBy(key));
+                }
+                ui.add_space(6.0);
+            }
+        });
+    }
 
     pub fn item_menu(&mut self, ui: &mut egui::Ui, e: &Entry) {
         let a = self.active;
@@ -937,6 +1054,9 @@ impl App {
     }
 
     fn draw_home(&mut self, ui: &mut egui::Ui) {
+        if self.settings.ui_style == UiStyle::Kristal {
+            return self.kristal_home(ui);
+        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(4.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
@@ -969,6 +1089,94 @@ impl App {
                     r.context_menu(|ui| this.folder_tile_menu(ui, &p, true));
                 });
 
+                self.draw_recent(ui);
+            });
+        });
+    }
+
+    /// Kristal Giriş: ilk 12 sabit klasör altıgen petek gözlerinde (klasik kutucukla aynı eylemler), sonda "+ Sabitle"
+    /// gözü (bırakılan klasörleri sabitler), fazlası klasik kutucuklarla, altında son kullanılanlar.
+    fn kristal_home(&mut self, ui: &mut egui::Ui) {
+        const MAX: usize = 12;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+                Self::section_title(ui, "Sabitlenenler");
+                let items = self.tabs[self.active].items.clone();
+                let pal = kristal::palette(ui.visuals().dark_mode, self.settings.accent);
+                let r = 48.0;
+                let step = 1.5 * r + 6.0;
+                let cells = items.len().min(MAX) + 1;
+                let per_row = (((ui.available_width() - 2.0 * r) / step).floor() as usize + 1).max(2);
+                let rows = cells.div_ceil(per_row);
+                let row_h = 3f32.sqrt() * r * 1.5 + 14.0;
+                let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * row_h + 6.0), Sense::hover());
+                for i in 0..cells {
+                    let origin = area.min + vec2(r + 2.0, 3f32.sqrt() * r / 2.0 + 4.0 + (i / per_row) as f32 * row_h);
+                    let c = kristal::hive_center(i % per_row, origin, r);
+                    let hit = Rect::from_center_size(c, vec2(1.7 * r, 1.6 * r));
+                    let resp = ui.interact(hit, ui.id().with(("hive", i)), Sense::click());
+                    let drop = resp.dnd_hover_payload::<DragPaths>().is_some();
+                    let p = ui.painter();
+                    if i == cells - 1 {
+                        // "+ Sabitle": kesikli çerçeve; üstüne bırakılan klasörler sabitlenir.
+                        let mut pts = kristal::hex_flat(c, r - 2.0);
+                        pts.push(pts[0]);
+                        let col = if drop || resp.hovered() { pal.accent } else { pal.edge };
+                        p.extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.5_f32, col), 6.0, 5.0));
+                        p.text(c, egui::Align2::CENTER_CENTER, "+ Sabitle", FontId::proportional(12.5), pal.text_weak);
+                        if let Some(pl) = resp.dnd_release_payload::<DragPaths>() {
+                            for d in pl.0.iter().filter(|d| d.is_dir()) {
+                                self.actions.push(Action::Pin(d.clone()));
+                            }
+                        }
+                        if resp.clicked() {
+                            self.toast("Bir klasörü buraya sürükleyin ya da klasöre sağ tıklayıp Sabitle'yi seçin.");
+                        }
+                        continue;
+                    }
+                    let e = &items[i];
+                    let sel = self.tabs[self.active].selected.contains(&e.path);
+                    let fill = if sel { pal.accent.gamma_multiply(0.22) } else if resp.hovered() || drop { pal.accent.gamma_multiply(0.08) } else { pal.panel.gamma_multiply(0.85) };
+                    let stroke = egui::Stroke::new(if sel { 2.0_f32 } else { 1.2 }, if sel || drop { pal.accent } else { pal.edge });
+                    p.add(egui::Shape::convex_polygon(kristal::hex_flat(c, r - 2.0), fill, stroke));
+                    if let Some(t) = self.icons.get(&IconKey::Thumb { path: e.path.clone(), size: 96 }) {
+                        p.image(t, Rect::from_center_size(c - vec2(0.0, 12.0), vec2(30.0, 30.0)), UV, Color32::WHITE);
+                    }
+                    let gl = galley_centered(ui, &e.name, FontId::proportional(12.0), pal.text, 1.5 * r, 1);
+                    p.galley(pos2(c.x, c.y + 8.0), gl, pal.text);
+                    let resp = resp.on_hover_text(e.path.display().to_string());
+                    if resp.clicked() {
+                        if let Some(ix) = self.tabs[self.active].index_of(&e.path) {
+                            self.tabs[self.active].select_only(ix);
+                        }
+                    }
+                    if resp.double_clicked() || (resp.clicked() && self.settings.single_click) {
+                        self.actions.push(Action::Navigate(Loc::Dir(e.path.clone())));
+                    }
+                    if resp.middle_clicked() {
+                        self.actions.push(Action::NewTab(Loc::Dir(e.path.clone())));
+                    }
+                    if let Some(pl) = resp.dnd_release_payload::<DragPaths>() {
+                        let mode = drop_mode(ui, &pl.0, &e.path);
+                        self.actions.push(Action::Drop { paths: pl.0.clone(), dest: e.path.clone(), mode });
+                    }
+                    let path = e.path.clone();
+                    resp.context_menu(|ui| self.folder_tile_menu(ui, &path, true));
+                }
+                if items.len() > MAX {
+                    let rest = items[MAX..].to_vec();
+                    self.tiles_grid(ui, &rest, |this, ui, e, w| {
+                        let sel = this.tabs[this.active].selected.contains(&e.path);
+                        let sub = e.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                        let r = this.tile(ui, w, IconKey::Thumb { path: e.path.clone(), size: 96 }, &e.name, &sub, None, sel);
+                        if r.double_clicked() || (r.clicked() && this.settings.single_click) {
+                            this.actions.push(Action::Navigate(Loc::Dir(e.path.clone())));
+                        }
+                        let p = e.path.clone();
+                        r.context_menu(|ui| this.folder_tile_menu(ui, &p, true));
+                    });
+                }
+                ui.add_space(10.0);
                 self.draw_recent(ui);
             });
         });
@@ -1297,5 +1505,42 @@ impl App {
         });
         // Del tuşu: kalıcı sil (Geri Dönüşüm Kutusu içinde)
         let _ = Sense::hover();
+    }
+}
+
+#[cfg(test)]
+mod kristal_tests {
+    use super::Lay;
+    use crate::gui::app::{UiStyle, ViewMode};
+    use eframe::egui::{pos2, vec2, Rect};
+
+    #[test]
+    fn kristal_cards_wrap_by_width() {
+        let l = Lay::new(ViewMode::Large, 25, vec2(800.0, 600.0), 0.0, 24.0, &[], UiStyle::Kristal);
+        assert_eq!((l.cols, l.rows, l.column_major), (4, 7, false));
+    }
+
+    #[test]
+    fn kristal_list_is_one_column() {
+        let l = Lay::new(ViewMode::List, 25, vec2(800.0, 600.0), 700.0, 24.0, &[], UiStyle::Kristal);
+        assert_eq!((l.cols, l.column_major), (1, false));
+        let c = Lay::new(ViewMode::List, 25, vec2(800.0, 600.0), 700.0, 24.0, &[], UiStyle::Classic);
+        assert!(c.column_major, "klasik liste sütun yönlü kalır");
+    }
+
+    #[test]
+    fn kristal_groups_keep_headers() {
+        let g = vec![(0, "A".to_string()), (3, "B".to_string())];
+        let l = Lay::new(ViewMode::Medium, 5, vec2(800.0, 600.0), 0.0, 24.0, &g, UiStyle::Kristal);
+        assert_eq!(l.headers.len(), 2);
+        assert_eq!(l.rects.as_ref().map(|r| r.len()), Some(5));
+    }
+
+    #[test]
+    fn kristal_visible_range_is_small() {
+        let l = Lay::new(ViewMode::Medium, 10_000, vec2(800.0, 600.0), 0.0, 24.0, &[], UiStyle::Kristal);
+        let vp = Rect::from_min_size(pos2(0.0, 30_000.0), vec2(800.0, 600.0));
+        let r = l.visible(vp);
+        assert!(!r.is_empty() && r.len() < 60, "{r:?}");
     }
 }
