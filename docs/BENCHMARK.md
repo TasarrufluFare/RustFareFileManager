@@ -25,7 +25,7 @@ numaralandırması (Ad, Boyut, Değiştirme tarihi, Tür sütunlarıyla). 5 tekr
 | İşlem | RustFare | Windows kabuğu | Fark |
 |---|---:|---:|---:|
 | 10.000 dosyalık klasörü listeleme | **13 ms** | 176 ms | RustFare ~13× hızlı |
-| 5.000 küçük dosya (8 KB, 50 klasör) kopyalama | **3,35 sn** | 14,6 sn | RustFare ~4,4× hızlı |
+| 5.000 küçük dosya (8 KB, 50 klasör) kopyalama | **1,71 sn** | 19,8 sn | RustFare ~11,6× hızlı (paralel kopya, ADR 0010; önce 3,35–6,2 sn) |
 | 5.000 küçük dosyayı kalıcı silme | **0,64 sn** | 1,78 sn | RustFare ~2,8× hızlı |
 | 512 MB tek dosya kopyalama | 328 ms | 385 ms | yaklaşık eşit (ikisi de `CopyFileEx`) |
 

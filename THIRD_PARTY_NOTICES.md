@@ -4,6 +4,8 @@
 `src/platform/fastrecycle.rs`, https://github.com/gelenmedya/rustyfiles deposundaki
 `crates/rf-win/src/fastrecycle.rs` dosyasından uyarlanmıştır (Türkçe açıklamalar, Gezgin Fare'ye bağlama, yardımcıların
 dosyaya alınması).
+`src/engine/fsops.rs` içindeki paralel kopya (`copy_many`, `order_jobs`, `copy_threads`) aynı depodaki
+`crates/rf-win/src/fastcopy.rs` dosyasının fikirlerinden ve iş sıralama kodundan uyarlanmıştır.
 
 ```
 MIT License

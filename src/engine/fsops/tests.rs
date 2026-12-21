@@ -336,3 +336,33 @@ fn date_groups_like_explorer() {
     let jan = NaiveDate::from_ymd_opt(2027, 1, 20).unwrap();
     assert_eq!(date_category(t(NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()), jan).1, "Geçen ay");
 }
+
+#[test]
+fn copy_jobs_put_big_first_and_spread_small_over_folders() {
+    let j = |dst: &str, size: u64| CopyJob { src: PathBuf::new(), dst: PathBuf::from(dst), size, top: 0 };
+    let jobs = vec![j(r"a\1", 1), j(r"a\2", 1), j(r"a\3", 1), j(r"b\1", 1), j(r"big\x", 9 << 20), j(r"big\y", 20 << 20)];
+    let order: Vec<String> = order_jobs(jobs).iter().map(|j| j.dst.to_string_lossy().into_owned()).collect();
+    assert_eq!(order, [r"big\y", r"big\x", r"a\1", r"b\1", r"a\2", r"a\3"]);
+}
+
+#[test]
+fn parallel_copy_of_a_tree_keeps_every_file_and_the_skip_rule() {
+    let sb = Sandbox::new("paralel");
+    for d in 0..6 {
+        for f in 0..40 {
+            let p = sb.p(&format!("kaynak/k{d}/f{f}.txt"));
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, format!("{d}-{f}")).unwrap();
+        }
+    }
+    fs::create_dir_all(sb.p("hedef/kaynak/k0")).unwrap();
+    fs::write(sb.p("hedef/kaynak/k0/f0.txt"), "eski").unwrap();
+    let (plan, _) = plan_transfer(&[sb.p("kaynak")], &sb.p("hedef"), TransferMode::Copy, Conflict::Skip);
+    let p = Progress::new();
+    let out = transfer(&plan, TransferMode::Copy, Conflict::Skip, &p);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(tree_stats(&sb.p("hedef/kaynak"), None).1, 240);
+    assert_eq!(fs::read_to_string(sb.p("hedef/kaynak/k5/f39.txt")).unwrap(), "5-39");
+    assert_eq!(fs::read_to_string(sb.p("hedef/kaynak/k0/f0.txt")).unwrap(), "eski", "Atla: var olan dosyaya dokunulmaz");
+    assert_eq!(p.fraction(), 1.0);
+}

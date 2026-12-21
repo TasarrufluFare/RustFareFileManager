@@ -605,6 +605,20 @@ pub fn transfer(
     progress.total_bytes.store(total, AO::Relaxed);
     progress.total_items.store(items, AO::Relaxed);
 
+    if mode == TransferMode::Copy {
+        // Bütün seçim tek iş havuzunda: bir klasördeki 5.000 seçili dosya da paralel kopyalanır.
+        let pairs: Vec<(&Path, &Path)> = plan.iter().filter_map(|(s, d)| d.as_deref().map(|d| (s.as_path(), d))).collect();
+        for ((src, dst), r) in pairs.iter().zip(copy_many(&pairs, policy, progress)) {
+            match r {
+                Ok(()) => out.done.push((src.to_path_buf(), dst.to_path_buf())),
+                Err(e) => out.errors.push(format!("{}: {}", src.display(), e)),
+            }
+        }
+        if progress.cancelled() {
+            out.errors.push("İşlem kullanıcı tarafından iptal edildi.".into());
+        }
+        return out;
+    }
     for (src, dst) in plan {
         if progress.cancelled() {
             out.errors.push("İşlem kullanıcı tarafından iptal edildi.".into());
@@ -704,7 +718,24 @@ fn copy_file_progress(src: &Path, dst: &Path, progress: &Progress) -> io::Result
     Ok(())
 }
 
-fn copy_tree(src: &Path, dst: &Path, policy: Conflict, progress: &Progress) -> io::Result<()> {
+// ----------------------------------------------------------------------------
+// Paralel kopya (ADR 0010). Fikir rustyfiles `fastcopy.rs`'den (MIT, Özer Güzel; bkz. THIRD_PARTY_NOTICES.md):
+// klasörler önce oluşturulur, dosyalar birkaç iş parçacığında kopyalanır; büyükler önce başlar, küçükler klasörlere
+// dağıtılır (aynı klasöre yazan iş parçacıkları onun kilidini bekler); dönen diskte tek iş parçacığı.
+
+/// Bu boyuttan büyük dosyalar önce başlar (hızı onlar belirler, küçükler aradaki boşluğu doldurur).
+const BIG_FILE: u64 = 8 << 20;
+
+struct CopyJob {
+    src: PathBuf,
+    dst: PathBuf,
+    size: u64,
+    /// Hangi üst düzey öğeye ait.
+    top: usize,
+}
+
+/// `src` ağacını `dst` altına hazırlar: klasörleri oluşturur, çakışma kuralını uygular ve dosya işlerini toplar.
+fn collect_copy(top: usize, src: &Path, dst: &Path, policy: Conflict, progress: &Progress, jobs: &mut Vec<CopyJob>) -> io::Result<()> {
     if progress.cancelled() {
         return Err(cancelled_err());
     }
@@ -720,10 +751,165 @@ fn copy_tree(src: &Path, dst: &Path, policy: Conflict, progress: &Progress) -> i
         progress.done_items.fetch_add(1, AO::Relaxed);
         for de in fs::read_dir(src)? {
             let de = de?;
-            let child_dst = dst.join(de.file_name());
-            copy_tree(&de.path(), &child_dst, policy, progress)?;
+            collect_copy(top, &de.path(), &dst.join(de.file_name()), policy, progress, jobs)?;
         }
-        Ok(())
+        return Ok(());
+    }
+    if dst.exists() {
+        if policy == Conflict::Skip {
+            progress.done_bytes.fetch_add(md.len(), AO::Relaxed);
+            return Ok(());
+        }
+        if dst.is_dir() {
+            remove_any(dst)?;
+        }
+    }
+    jobs.push(CopyJob { src: src.to_path_buf(), dst: dst.to_path_buf(), size: md.len(), top });
+    Ok(())
+}
+
+/// Büyükler (büyükten küçüğe) önce, sonra küçükler hedef klasörlerine sırayla dağıtılarak.
+fn order_jobs(jobs: Vec<CopyJob>) -> Vec<CopyJob> {
+    let (mut big, small): (Vec<CopyJob>, Vec<CopyJob>) = jobs.into_iter().partition(|j| j.size >= BIG_FILE);
+    big.sort_by_key(|j| std::cmp::Reverse(j.size));
+    let mut folders: Vec<std::collections::VecDeque<CopyJob>> = Vec::new();
+    let mut at: std::collections::HashMap<PathBuf, usize> = Default::default();
+    for j in small {
+        let parent = j.dst.parent().map(Path::to_path_buf).unwrap_or_default();
+        let ix = *at.entry(parent).or_insert_with(|| {
+            folders.push(Default::default());
+            folders.len() - 1
+        });
+        folders[ix].push_back(j);
+    }
+    let mut out = big;
+    loop {
+        let before = out.len();
+        out.extend(folders.iter_mut().filter_map(|q| q.pop_front()));
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// Üst düzey (kaynak, hedef) çiftlerini kopyalar; her çift için sonucu (ilk hata) döndürür.
+fn copy_many(pairs: &[(&Path, &Path)], policy: Conflict, progress: &Progress) -> Vec<io::Result<()>> {
+    let mut results: Vec<io::Result<()>> = pairs.iter().map(|_| Ok(())).collect();
+    let mut jobs = Vec::new();
+    for (top, (src, dst)) in pairs.iter().enumerate() {
+        if let Err(e) = collect_copy(top, src, dst, policy, progress, &mut jobs) {
+            results[top] = Err(e);
+        }
+    }
+    jobs.retain(|j| results[j.top].is_ok());
+    let threads = match pairs.first() {
+        Some((s, d)) => copy_threads(s, d),
+        None => 1,
+    }
+    .clamp(1, jobs.len().max(1));
+    let jobs = order_jobs(jobs);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed: Mutex<Vec<(usize, io::Error)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let Some(j) = jobs.get(next.fetch_add(1, AO::Relaxed)) else { return };
+                if progress.cancelled() {
+                    failed.lock().unwrap().push((j.top, cancelled_err()));
+                    return;
+                }
+                if let Err(e) = copy_file_progress(&j.src, &j.dst, progress) {
+                    failed.lock().unwrap().push((j.top, e));
+                }
+            });
+        }
+    });
+    for (top, e) in failed.into_inner().unwrap() {
+        if results[top].is_ok() {
+            results[top] = Err(e);
+        }
+    }
+    results
+}
+
+/// Kaç dosya aynı anda kopyalanır: iki taraf da dönme gecikmesi olmayan (SSD) yerel disklerse çekirdek sayısı kadar (4–8),
+/// ağ paylaşımında 2, dönen disk, USB bellek ya da bilinmeyen sürücüde 1 (aynı anda iki dosya diskin kafasını gidip
+/// getirir; rustyfiles issue 679, 2265).
+fn copy_threads(src: &Path, dst: &Path) -> usize {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8);
+    [src, dst].iter().map(|p| disk_threads(p, cores)).min().unwrap_or(1)
+}
+
+#[cfg(windows)]
+fn disk_threads(p: &Path, cores: usize) -> usize {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    let s = p.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let b = s.as_bytes();
+    if s.starts_with(r"\\") {
+        return 2;
+    }
+    if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
+        return 1;
+    }
+    let root: Vec<u16> = format!("{}:\\", b[0] as char).encode_utf16().chain(Some(0)).collect();
+    match unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } {
+        3 if no_seek_penalty(b[0] as char) => cores, // DRIVE_FIXED, SSD
+        4 => 2,                                      // DRIVE_REMOTE (eşlenmiş ağ sürücüsü)
+        _ => 1,
+    }
+}
+
+#[cfg(not(windows))]
+fn disk_threads(_: &Path, _: usize) -> usize {
+    1
+}
+
+/// Sürücü dönme (arama) gecikmesi olmadığını söylüyor mu (SSD)? Yönetici izni istemez: birime erişim hakkı olmadan açılır.
+/// Bilinmiyorsa (ör. birden çok diske yayılmış birim) hayır.
+#[cfg(windows)]
+fn no_seek_penalty(letter: char) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::System::Ioctl::{
+        DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    let name: Vec<u16> = format!(r"\\.\{letter}:").encode_utf16().chain(Some(0)).collect();
+    let Ok(h) = (unsafe { CreateFileW(PCWSTR(name.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) }) else {
+        return false;
+    };
+    let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, ..Default::default() };
+    let mut d = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
+    let mut got = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            h,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(&q as *const _ as *const _),
+            std::mem::size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            Some(&mut d as *mut _ as *mut _),
+            std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
+            Some(&mut got),
+            None,
+        )
+    }
+    .is_ok();
+    unsafe {
+        let _ = CloseHandle(h);
+    }
+    ok && got as usize >= std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() && !d.IncursSeekPenalty
+}
+
+fn copy_tree(src: &Path, dst: &Path, policy: Conflict, progress: &Progress) -> io::Result<()> {
+    if progress.cancelled() {
+        return Err(cancelled_err());
+    }
+    let md = fs::symlink_metadata(src)?;
+    if md.is_dir() {
+        return copy_many(&[(src, dst)], policy, progress).pop().unwrap_or(Ok(()));
     } else {
         if dst.exists() {
             match policy {
