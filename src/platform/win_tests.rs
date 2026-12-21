@@ -136,10 +136,16 @@ fn default_file_manager_registry_roundtrip() {
     // GÜVENLİK: Gerçek "Software\Classes" yerine ayrı bir test anahtarı kullanılır.
     let base = "Software\\RustFare_Test\\Classes";
     let exe = PathBuf::from("C:\\Test\\rustfare.exe");
+    // Önceden başka bir dosya yöneticisi kayıtlı: kapatınca onun değeri birebir geri gelmeli.
+    win::reg_set_for_test(base, "Directory\\shell", None, "otherfm");
     win::set_default_file_manager(base, &exe).unwrap();
-    assert_eq!(win::default_file_manager_exe(base), Some(exe));
+    assert_eq!(win::default_file_manager_exe(base), Some(exe.clone()));
+    win::set_default_file_manager(base, &exe).unwrap(); // ikinci kez: yedek bozulmamalı
     win::unset_default_file_manager(base);
     assert_eq!(win::default_file_manager_exe(base), None);
+    assert_eq!(win::reg_get_for_test(base, "Directory\\shell", None).as_deref(), Some("otherfm"));
+    assert_eq!(win::reg_get_for_test(base, "Drive\\shell", None), None, "önceden yoktu, yok kalmalı");
+    assert_eq!(win::reg_get_for_test(base, "RustFare.DefaultFmBackup", Some("Directory")), None, "yedek temizlenir");
     win::reg_delete_tree("Software", "RustFare_Test");
     // Gerçek ayar bu testten etkilenmemeli (okuma yalnızca).
     let _ = win::default_file_manager_exe(win::DEFAULT_FM_BASE);

@@ -2085,6 +2085,7 @@ fn notify_assoc_changed() {
 /// RustFare'i varsayılan dosya yöneticisi yapar. `base` normalde `Software\Classes`
 /// (testlerde ayrı bir anahtar kullanılır).
 pub fn set_default_file_manager(base: &str, exe: &Path) -> Result<(), String> {
+    backup_fm_values(base)?;
     let exe = exe.display().to_string();
     let open_cmd = format!("\"{exe}\" \"%1\"");
     for class in ["Directory", "Drive"] {
@@ -2101,7 +2102,34 @@ pub fn set_default_file_manager(base: &str, exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Windows Gezgini'ni yeniden varsayılan yapar (yalnızca RustFare'in yazdığı anahtarları siler).
+/// Yedek anahtarı (`base` altında): ilk etkinleştirmeden önceki değerler, kapatınca birebir geri yazılır.
+/// Fikir: rustyfiles `default_fm_undo.rs` (MIT); başka bir dosya yöneticisinin ayarı silinip geçilmesin.
+const FM_BACKUP: &str = "RustFare.DefaultFmBackup";
+
+/// Yedeklenen değerler: (yedekteki ad, alt anahtar, değer adı).
+const FM_BACKED_UP: [(&str, &str, Option<&str>); 4] = [
+    ("Directory", "Directory\\shell", None),
+    ("Drive", "Drive\\shell", None),
+    ("LauncherCmd", LAUNCHER_CLSID_CMD, None),
+    ("LauncherDelegate", LAUNCHER_CLSID_CMD, Some("DelegateExecute")),
+];
+const LAUNCHER_CLSID_CMD: &str = "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\\shell\\opennewwindow\\command";
+
+/// Yedekte değer "=…" (vardı) ya da "!" (yoktu). Yedek zaten varsa dokunulmaz: ikinci etkinleştirme Gezgin Fare'nin
+/// kendi değerlerini yedeklemesin.
+fn backup_fm_values(base: &str) -> Result<(), String> {
+    if reg_get(base, FM_BACKUP, Some("Directory")).is_some() {
+        return Ok(());
+    }
+    for (name, sub, value) in FM_BACKED_UP {
+        let cur = reg_get(base, sub, value).filter(|v| v != FM_VERB && !v.contains("rustfare.exe"));
+        reg_set(base, FM_BACKUP, Some(name), &cur.map_or("!".to_string(), |v| format!("={v}")))?;
+    }
+    Ok(())
+}
+
+/// Windows Gezgini'ni (ya da önceki dosya yöneticisini) yeniden varsayılan yapar: Gezgin Fare'nin yazdıklarını siler,
+/// yedekteki önceki değerleri birebir geri yazar.
 pub fn unset_default_file_manager(base: &str) {
     for class in ["Directory", "Drive"] {
         if reg_get(base, &format!("{class}\\shell"), None).is_some_and(|v| v == FM_VERB) {
@@ -2110,9 +2138,24 @@ pub fn unset_default_file_manager(base: &str) {
         reg_delete_tree(base, &format!("{class}\\shell\\{FM_VERB}"));
     }
     reg_delete_tree(base, "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}");
+    for (name, sub, value) in FM_BACKED_UP {
+        if let Some(v) = reg_get(base, FM_BACKUP, Some(name)).and_then(|v| v.strip_prefix('=').map(str::to_string)) {
+            let _ = reg_set(base, sub, value, &v);
+        }
+    }
+    reg_delete_tree(base, FM_BACKUP);
     if base == DEFAULT_FM_BASE {
         notify_assoc_changed();
     }
+}
+
+#[cfg(test)]
+pub(crate) fn reg_set_for_test(base: &str, sub: &str, name: Option<&str>, value: &str) {
+    reg_set(base, sub, name, value).unwrap();
+}
+#[cfg(test)]
+pub(crate) fn reg_get_for_test(base: &str, sub: &str, name: Option<&str>) -> Option<String> {
+    reg_get(base, sub, name)
 }
 
 /// Etkin mi? Etkinse kayıtlı exe yolunu döner.
