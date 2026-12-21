@@ -1517,13 +1517,25 @@ impl App {
             let w = (ui.available_width() - 16.0).min(480.0);
             let key = IconKey::Thumb { path: e.path.clone(), size: 512 };
             let tex = self.icons.get(&key);
+            let kristal_ui = self.settings.ui_style == UiStyle::Kristal;
             ui.vertical_centered(|ui| {
                 if let Some(t) = tex {
                     let size = ui.ctx().tex_manager().read().meta(t).map(|m| m.size).unwrap_or([256, 256]);
                     let aspect = size[1] as f32 / size[0].max(1) as f32;
                     let s = Vec2::new(w, (w * aspect).min(420.0));
                     let s = if s.y >= 420.0 { Vec2::new(420.0 / aspect, 420.0) } else { s };
-                    ui.add(egui::Image::new((t, s)));
+                    let r = ui.add(egui::Image::new((t, s))).rect;
+                    if kristal_ui {
+                        // Kristal önizleme: kesik köşeli vurgu çerçevesi ve ince tarama çizgileri.
+                        let acc = kristal::palette(ui.visuals().dark_mode, self.settings.accent).accent;
+                        let p = ui.painter();
+                        let mut y = r.top();
+                        while y < r.bottom() {
+                            p.hline(r.x_range(), y, egui::Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+                            y += 4.0;
+                        }
+                        p.add(egui::Shape::closed_line(kristal::cut_corners(r.expand(4.0), 12.0), egui::Stroke::new(1.2_f32, acc)));
+                    }
                 } else {
                     ui.add_space(64.0);
                     ui.spinner();

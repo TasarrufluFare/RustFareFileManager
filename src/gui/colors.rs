@@ -247,7 +247,19 @@ impl Settings {
     /// ton rengiyle karıştırılmış ve panel opaklığı uygulanmış (önceden çarpılmış alfa).
     /// Alanın opak taban rengi: özel renk ya da tema varsayılanı; saydamlık açıkken tonla karışık.
     pub fn area_base(&self, a: Area, dark: bool) -> Color32 {
-        let mut base = self.colors.area(a).map(rgb).unwrap_or_else(|| default_area(a, dark));
+        let mut base = self.colors.area(a).map(rgb).unwrap_or_else(|| match self.ui_style {
+            // Kristal: kullanıcının bölge rengi yoksa Kristal paleti (spec "Renk paleti").
+            crate::gui::app::UiStyle::Kristal => {
+                let p = crate::gui::kristal::palette(dark, self.accent);
+                match a {
+                    Area::Title | Area::Toolbar | Area::Status => p.bg_outer,
+                    Area::Nav => lerp(p.bg_outer, p.panel, 0.5),
+                    Area::Content => p.bg_inner,
+                    Area::Preview | Area::Popup => p.panel,
+                }
+            }
+            crate::gui::app::UiStyle::Classic => default_area(a, dark),
+        });
         if self.transparent() {
             if let Some(t) = self.colors.tint {
                 base = lerp(base, rgb(t), self.colors.tint_strength);

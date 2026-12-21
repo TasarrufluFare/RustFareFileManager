@@ -3140,7 +3140,7 @@ impl App {
     fn apply_visual_settings(&mut self, ctx: &egui::Context) {
         let st = &self.settings;
         let dark = ctx.theme() == egui::Theme::Dark;
-        let sig = format!("{:.3}|{:?}|{}|{}|{}|{}|{:?}", st.panel_opacity, st.accent, st.corner_radius, dark, st.readability, st.transparent(), st.colors);
+        let sig = format!("{:.3}|{:?}|{}|{}|{}|{}|{:?}|{:?}", st.panel_opacity, st.accent, st.corner_radius, dark, st.readability, st.transparent(), st.colors, st.ui_style);
         if sig != self.applied_style {
             apply_style(ctx, st);
             self.applied_style = sig;
@@ -3305,9 +3305,14 @@ impl eframe::App for App {
                     ViewMode::Large,
                     ViewMode::ExtraLarge,
                 ];
-                let cur = order.iter().position(|v| *v == self.settings.view).unwrap_or(0) as isize;
-                let next = (cur + if zoom_delta > 0.0 { 1 } else { -1 }).clamp(0, order.len() as isize - 1);
-                self.settings.view = order[next as usize];
+                if self.settings.ui_style == UiStyle::Kristal {
+                    // Kristal: yalnızca farklı görünen adımlar.
+                    self.settings.view = crate::gui::kristal::wheel_step(self.settings.view, zoom_delta > 0.0);
+                } else {
+                    let cur = order.iter().position(|v| *v == self.settings.view).unwrap_or(0) as isize;
+                    let next = (cur + if zoom_delta > 0.0 { 1 } else { -1 }).clamp(0, order.len() as isize - 1);
+                    self.settings.view = order[next as usize];
+                }
             }
         }
 
@@ -3421,7 +3426,11 @@ pub fn normalize_path(p: &Path) -> PathBuf {
 pub fn apply_style(ctx: &egui::Context, st: &Settings) {
     let panel_alpha = (st.panel_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
     let radius = st.corner_radius;
-    let custom_accent = st.accent;
+    // Kristal'de vurgu rengi ayarlanmamışsa Kristal'in turkuazı (paletle aynı).
+    let custom_accent = match (st.accent, st.ui_style) {
+        (None, UiStyle::Kristal) => Some([0x22, 0xd3, 0xa6]),
+        (a, _) => a,
+    };
     let boost = st.readability && st.transparent();
     for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
     ctx.style_mut_of(theme, |style| {
