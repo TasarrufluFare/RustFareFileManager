@@ -177,7 +177,10 @@ impl App {
         let mut focus = None;
         for side in 0..2 {
             let r = rects[side];
-            if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| r.contains(p))) {
+            // Yalnızca bölmenin kendisine tıklama: üstündeki açık menüye/pencereye tıklama bölme değiştirmez.
+            let layer = ui.layer_id();
+            let press = ui.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
+            if press.is_some_and(|p| r.contains(p) && ui.ctx().layer_id_at(p) == Some(layer)) {
                 focus = Some(panes[side]);
             }
             self.active = panes[side];
@@ -855,7 +858,7 @@ impl App {
             if ui.checkbox(&mut self.settings.show_preview.clone(), "Önizleme / ayrıntılar bölmesi").clicked() {
                 self.actions.push(Action::TogglePreview);
             }
-            if ui.checkbox(&mut self.split.is_some(), "Bölünmüş görünüm (F3)").clicked() {
+            if ui.checkbox(&mut self.split.is_some(), "Bölünmüş görünüm (Ctrl+Shift+S)").clicked() {
                 self.actions.push(Action::ToggleSplit);
             }
             if ui.checkbox(&mut self.settings.show_ext.clone(), "Dosya adı uzantıları").clicked() {
@@ -1934,7 +1937,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+1…8", "Görünüm (simgeler, liste, ayrıntılar, döşemeler…)"),
     ("Ctrl+Fare tekerleği", "Simge boyutunu değiştir"),
     ("Alt+P", "Önizleme bölmesi"),
-    ("F3", "Bölünmüş görünüm (iki klasör yan yana)"),
+    ("Ctrl+Shift+S", "Bölünmüş görünüm (iki klasör yan yana)"),
     ("Ctrl+,", "Ayarlar"),
     ("F11", "Tam ekran"),
     ("Harf tuşları", "Adı bu harflerle başlayan öğeye atla"),

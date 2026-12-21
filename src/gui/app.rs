@@ -646,7 +646,7 @@ pub enum Action {
     ToggleHidden,
     ToggleExt,
     TogglePreview,
-    /// Bölünmüş görünümü aç/kapa (F3).
+    /// Bölünmüş görünümü aç/kapa (Ctrl+Shift+S).
     ToggleSplit,
     /// Bölünmüş görünümdeki iki klasörü karşılaştır: farklı öğeleri seç.
     CompareSplit,
@@ -1580,6 +1580,13 @@ impl App {
         self.redo.clear();
     }
 
+    /// Ayar açıksa arşivi Windows'un kabuğuyla klasör gibi açan konum (7z/RAR/tar Windows 11'de; ZIP her sürümde).
+    fn archive_loc(&self, path: &Path) -> Option<Loc> {
+        let name = path.file_name()?.to_string_lossy().to_string();
+        (self.settings.archives_as_folders && fsops::is_archive(&name.to_lowercase()) && path.is_file())
+            .then(|| Loc::Shell(path.to_string_lossy().to_string(), name))
+    }
+
     pub fn open_entry(&mut self, path: &Path, new_tab: bool) {
         // Seçim kipi: dosya açmak yerine Aç/Kaydet penceresine gönder (klasörler normal açılır).
         if let Some((dlg, _)) = self.pick {
@@ -1615,9 +1622,7 @@ impl App {
             } else {
                 self.navigate(Loc::Dir(path.to_path_buf()));
             }
-        } else if self.settings.archives_as_folders && fsops::is_archive(&path.to_string_lossy().to_lowercase()) {
-            // Arşivi Windows'un kabuğuyla klasör gibi aç (7z/RAR/tar Windows 11'de; ZIP her sürümde).
-            let loc = Loc::Shell(path.to_string_lossy().to_string(), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        } else if let Some(loc) = self.archive_loc(path) {
             if new_tab {
                 self.new_tab(loc);
             } else {
@@ -2038,10 +2043,12 @@ impl App {
             Action::Open(p) => self.open_entry(&p, false),
             Action::OpenSelected => {
                 let sel: Vec<Entry> = self.tab().selected_entries().into_iter().cloned().collect();
-                let dirs: Vec<Loc> = sel.iter().filter(|e| e.is_dir).map(loc_for).collect();
+                let archives: Vec<Loc> = sel.iter().filter(|e| !e.is_dir && !e.virt).filter_map(|e| self.archive_loc(&e.path)).collect();
+                let dirs: Vec<Loc> = sel.iter().filter(|e| e.is_dir).map(loc_for).chain(archives.iter().cloned()).collect();
                 // Gezgin gibi: tek medya dosyası klasördeki komşularıyla, birden çok dosya
                 // tek "Aç" çağrısıyla (ör. Fotoğraflar'da tek pencere, ok tuşlarıyla geçiş).
-                let mut files: Vec<PathBuf> = sel.iter().filter(|e| !e.is_dir && !e.virt).map(|e| e.path.clone()).collect();
+                let mut files: Vec<PathBuf> =
+                    sel.iter().filter(|e| !e.is_dir && !e.virt && !archives.iter().any(|a| matches!(a, Loc::Shell(p, _) if Path::new(p) == e.path))).map(|e| e.path.clone()).collect();
                 // Gezgin gibi: odaktaki (en son tıklanan) öğe ilk gösterilir.
                 let focused = self.tab().cursor.and_then(|c| self.tab().items.get(c)).map(|e| e.path.clone());
                 if let Some(pos) = focused.and_then(|f| files.iter().position(|p| *p == f)) {
@@ -2518,7 +2525,7 @@ impl App {
         if ck(alt, Key::P) {
             push(Action::TogglePreview);
         }
-        if ck(Modifiers::NONE, Key::F3) {
+        if ck(Modifiers::CTRL | Modifiers::SHIFT, Key::S) {
             push(Action::ToggleSplit);
         }
         if ck(Modifiers::ALT | Modifiers::SHIFT, Key::P) {

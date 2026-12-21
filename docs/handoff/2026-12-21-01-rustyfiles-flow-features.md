@@ -11,7 +11,7 @@ Agent: Claude Code (Opus 5.5) · Branch: main · Son commit: (bu notun commit'i)
 - Yok. Yeni özellikler yalnızca birim testleriyle doğrulandı; arayüzde elle denenmedi.
 
 ## Sıradaki adım
-- Release derleyip arayüzde dene: F3 bölünmüş görünüm (tıklayınca etkin bölme, karşılaştır), Space hızlı önizleme,
+- Release derleyip arayüzde dene: Ctrl+Shift+S bölünmüş görünüm (tıklayınca etkin bölme, karşılaştır), Space hızlı önizleme,
   7z çift tıklama, Ctrl+V ile ekran görüntüsü yapıştırma, Gezgin Ara'da "kilit", "bluetooth", "yt …", "vsc".
 
 ## Açık sorular
