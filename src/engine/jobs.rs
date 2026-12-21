@@ -151,6 +151,16 @@ pub fn do_trash(paths: Vec<PathBuf>) -> impl FnOnce(&Progress) -> JobOutput + Se
     move |p| {
         let mut out = JobOutput::new();
         p.total_items.store(paths.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        // Kutunun kabul etmeyeceği öğeler (Windows onları sormadan kalıcı silerdi) hiç silinmez.
+        let mut paths = paths;
+        paths.retain(|path| match crate::platform::fastrecycle::bin_refuses(path) {
+            Some(why) => {
+                out.errors.push(format!("{}: {why}; silinmedi. Kalıcı silmek için Shift+Delete kullanın.", path.display()));
+                p.done_items.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                false
+            }
+            None => true,
+        });
         // Önce tek adımlık hızlı yol (ADR 0009); emin olunamayanlar Windows'un motoruna kalır.
         let (mut trashed, rest) = crate::platform::fastrecycle::recycle(&paths);
         p.done_items.fetch_add(trashed.len() as u64, std::sync::atomic::Ordering::Relaxed);

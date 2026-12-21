@@ -83,6 +83,24 @@ pub fn recycle(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (done, rest)
 }
 
+/// Windows'un bu öğeyi kutuya kesinlikle koymayacağı durumun nedeni (o zaman sormadan kalıcı silerdi): sürücünün kutusu
+/// yok (ağ, çıkarılabilir), kutu kapalı ya da öğe kutunun ayarlı en büyük boyutundan büyük. Yalnızca emin olunanlar;
+/// diskte boyut ölçer, arayüz iş parçacığında çağrılmaz. Fikir: rustyfiles `bin_refuses` (MIT).
+pub fn bin_refuses(p: &Path) -> Option<&'static str> {
+    let Some(root) = drive_root(p) else { return Some("ağ konumunda Geri Dönüşüm Kutusu yok") };
+    if !is_fixed(&root) {
+        return Some("bu sürücüde Geri Dönüşüm Kutusu yok");
+    }
+    let s = bin_settings(&root);
+    if s.disabled {
+        return Some("bu sürücüde Geri Dönüşüm Kutusu kapalı");
+    }
+    match s.max_bytes {
+        Some(max) if size_of_parallel(p).0 > max => Some("Geri Dönüşüm Kutusu'na sığmıyor"),
+        _ => None,
+    }
+}
+
 /// `$I` dosyasının içeriği.
 fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
     let path: Vec<u16> = original.encode_utf16().chain(std::iter::once(0)).collect();
@@ -436,6 +454,13 @@ mod tests {
         assert!(bin_accepts(s, 2 * gb) && !bin_accepts(s, 11 * gb));
         assert!(!bin_accepts(BinSettings { disabled: true, ..s }, 1));
         assert!(!bin_accepts(BinSettings { max_bytes: None, ..s }, 51 * gb), "varsayılan: sürücünün onda biri");
+    }
+
+    #[test]
+    fn bin_refuses_only_where_windows_would_delete_for_good() {
+        assert!(bin_refuses(Path::new(r"\\server\share\a.txt")).is_some(), "ağ paylaşımı");
+        let here = std::env::current_dir().unwrap().join("Cargo.toml");
+        assert_eq!(bin_refuses(&here), None, "projenin sabit sürücüsünde kutu var");
     }
 
     #[test]
