@@ -1150,6 +1150,30 @@ pub fn compress_zip(paths: &[PathBuf], zip_path: &Path, progress: &Progress) -> 
     res
 }
 
+/// İki klasör listesini karşılaştırır: her taraftan, öbür tarafta adı olmayan ya da (dosyalarda) boyutu veya
+/// değiştirme zamanı farklı olan öğeler. Zamanlar 2 saniye toleransla (FAT/USB diskleri 2 sn çözünürlüklü).
+pub fn compare_lists(a: &[Entry], b: &[Entry]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    use std::collections::HashMap;
+    fn map(v: &[Entry]) -> HashMap<String, &Entry> {
+        v.iter().map(|e| (e.name.to_lowercase(), e)).collect()
+    }
+    let (ma, mb) = (map(a), map(b));
+    let close = |x: Option<SystemTime>, y: Option<SystemTime>| match (x, y) {
+        (Some(x), Some(y)) => x.duration_since(y).or_else(|_| y.duration_since(x)).is_ok_and(|d| d.as_secs() <= 2),
+        (x, y) => x == y,
+    };
+    let diff = |v: &[Entry], other: &HashMap<String, &Entry>| {
+        v.iter()
+            .filter(|e| match other.get(&e.name.to_lowercase()) {
+                None => true,
+                Some(o) => o.is_dir != e.is_dir || (!e.is_dir && (o.size != e.size || !close(o.modified, e.modified))),
+            })
+            .map(|e| e.path.clone())
+            .collect()
+    };
+    (diff(a, &mb), diff(b, &ma))
+}
+
 /// Arşiv mi (Windows 11'in kabuğu klasör gibi açar; Windows'un `tar.exe`'si ayıklar)? `name` küçük harfli ad.
 pub fn is_archive(name: &str) -> bool {
     const EXTS: [&str; 13] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".gz", ".tbz2", ".tar.bz2", ".bz2", ".txz", ".tar.xz", ".xz"];

@@ -646,6 +646,10 @@ pub enum Action {
     ToggleHidden,
     ToggleExt,
     TogglePreview,
+    /// Bölünmüş görünümü aç/kapa (F3).
+    ToggleSplit,
+    /// Bölünmüş görünümdeki iki klasörü karşılaştır: farklı öğeleri seç.
+    CompareSplit,
     ToggleNav,
     FocusAddress,
     FocusSearch,
@@ -753,6 +757,10 @@ pub struct App {
     pub preview_text: Option<(PathBuf, Option<String>)>,
     /// Hızlı önizleme (Space) açık mı.
     pub quick_look: bool,
+    /// Bölünmüş görünüm: [sol, sağ] bölmelerin sekme sırası. Etkin sekme bunlardan biridir.
+    pub split: Option<[usize; 2]>,
+    /// Bölünmüş görünümde etkin sekmenin olduğu taraf (0 sol, 1 sağ).
+    pub split_side: usize,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
@@ -860,6 +868,8 @@ impl App {
             fs_dirty,
             preview_text: None,
             quick_look: false,
+            split: None,
+            split_side: 0,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),
@@ -1413,6 +1423,11 @@ impl App {
         if let Loc::Dir(p) = t.loc.clone() {
             self.note_visit(&p);
         }
+        if let Some(s) = &mut self.split {
+            for x in s.iter_mut().filter(|x| **x > self.active) {
+                *x += 1;
+            }
+        }
         self.tabs.insert(self.active + 1, t);
         self.active += 1;
         self.load_tab(self.active, false);
@@ -1427,6 +1442,15 @@ impl App {
             h.stop();
         }
         self.tabs.remove(i);
+        if let Some(s) = &mut self.split {
+            if s.contains(&i) {
+                self.split = None;
+            } else {
+                for x in s.iter_mut().filter(|x| **x > i) {
+                    *x -= 1;
+                }
+            }
+        }
         if self.active >= self.tabs.len() || self.active > i {
             self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
         }
@@ -2280,6 +2304,22 @@ impl App {
             }
             Action::ToggleExt => self.settings.show_ext = !self.settings.show_ext,
             Action::TogglePreview => self.settings.show_preview = !self.settings.show_preview,
+            Action::ToggleSplit => {
+                if self.split.take().is_none() {
+                    let left = self.active;
+                    self.new_tab(self.tabs[left].loc.clone());
+                    self.split = Some([left, self.active]);
+                    self.split_side = 1;
+                }
+            }
+            Action::CompareSplit => {
+                if let Some([l, r]) = self.split {
+                    let (dl, dr) = fsops::compare_lists(&self.tabs[l].items, &self.tabs[r].items);
+                    self.toast(format!("Farklı: solda {} öğe, sağda {} öğe (seçildi).", dl.len(), dr.len()));
+                    self.tabs[l].selected = dl.into_iter().collect();
+                    self.tabs[r].selected = dr.into_iter().collect();
+                }
+            }
             Action::ToggleNav => self.settings.show_nav = !self.settings.show_nav,
             Action::FocusAddress => {
                 let t = &mut self.tabs[i];
@@ -2477,6 +2517,9 @@ impl App {
         }
         if ck(alt, Key::P) {
             push(Action::TogglePreview);
+        }
+        if ck(Modifiers::NONE, Key::F3) {
+            push(Action::ToggleSplit);
         }
         if ck(Modifiers::ALT | Modifiers::SHIFT, Key::P) {
             push(Action::TogglePreview);

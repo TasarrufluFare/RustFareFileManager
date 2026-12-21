@@ -144,13 +144,53 @@ impl App {
             .frame(egui::Frame::central_panel(&ctx.style()).fill(self.settings.area_fill(Area::Content, self.theme_dark())).inner_margin(0.0))
             .show(ctx, |ui| {
                 self.apply_area_text(ui, Area::Content);
-                self.draw_main(ui)
+                match self.split {
+                    Some(panes) => self.draw_split(ui, panes),
+                    None => self.draw_main(ui),
+                }
             });
         self.draw_jobs(ctx);
         self.draw_toasts(ctx);
         self.draw_settings(ctx);
         self.draw_dialog(ctx);
         self.handle_external_drop(ctx);
+    }
+
+    /// Bölünmüş görünüm: iki sekme yan yana. Her bölme çizilirken etkin sekme geçici olarak o bölmenin sekmesidir;
+    /// bir bölmeye tıklamak onu etkin yapar (araç çubuğu, adres çubuğu ve klavye etkin bölmeye göre çalışır).
+    fn draw_split(&mut self, ui: &mut egui::Ui, mut panes: [usize; 2]) {
+        if panes.iter().any(|&p| p >= self.tabs.len()) || panes[0] == panes[1] {
+            self.split = None;
+            return self.draw_main(ui);
+        }
+        // Sekme şeridinden başka bir sekme seçildiyse etkin taraftaki bölmede açılır.
+        if !panes.contains(&self.active) {
+            panes[self.split_side] = self.active;
+            self.split = Some(panes);
+        }
+        self.split_side = usize::from(self.active == panes[1]);
+        let real_active = self.active;
+        let full = ui.available_rect_before_wrap();
+        let mid = full.center().x;
+        let rects = [egui::Rect::from_min_max(full.min, egui::pos2(mid - 1.0, full.max.y)), egui::Rect::from_min_max(egui::pos2(mid + 1.0, full.min.y), full.max)];
+        let accent = ui.visuals().selection.stroke.color;
+        let mut focus = None;
+        for side in 0..2 {
+            let r = rects[side];
+            if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| r.contains(p))) {
+                focus = Some(panes[side]);
+            }
+            self.active = panes[side];
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("split-pane", side)));
+            child.set_clip_rect(r);
+            self.draw_main(&mut child);
+            if panes[side] == real_active {
+                ui.painter().rect_stroke(r.shrink(1.0), 0.0, egui::Stroke::new(1.5_f32, accent), egui::StrokeKind::Inside);
+            }
+        }
+        ui.painter().vline(mid, full.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
+        ui.allocate_rect(full, Sense::hover());
+        self.active = focus.unwrap_or(real_active);
     }
 
     // -----------------------------------------------------------------------
@@ -815,6 +855,9 @@ impl App {
             if ui.checkbox(&mut self.settings.show_preview.clone(), "Önizleme / ayrıntılar bölmesi").clicked() {
                 self.actions.push(Action::TogglePreview);
             }
+            if ui.checkbox(&mut self.split.is_some(), "Bölünmüş görünüm (F3)").clicked() {
+                self.actions.push(Action::ToggleSplit);
+            }
             if ui.checkbox(&mut self.settings.show_ext.clone(), "Dosya adı uzantıları").clicked() {
                 self.actions.push(Action::ToggleExt);
             }
@@ -822,6 +865,10 @@ impl App {
                 self.actions.push(Action::ToggleHidden);
             }
         });
+        if self.split.is_some() && ui.button("İki klasörü karşılaştır").on_hover_text("Öbür tarafta olmayan ya da farklı olan öğeleri seçer").clicked() {
+            self.actions.push(Action::CompareSplit);
+            ui.close();
+        }
         if self.settings.view == ViewMode::Details {
             ui.menu_button("Sütunlar", |ui| self.columns_menu(ui));
         }
@@ -1887,6 +1934,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+1…8", "Görünüm (simgeler, liste, ayrıntılar, döşemeler…)"),
     ("Ctrl+Fare tekerleği", "Simge boyutunu değiştir"),
     ("Alt+P", "Önizleme bölmesi"),
+    ("F3", "Bölünmüş görünüm (iki klasör yan yana)"),
     ("Ctrl+,", "Ayarlar"),
     ("F11", "Tam ekran"),
     ("Harf tuşları", "Adı bu harflerle başlayan öğeye atla"),

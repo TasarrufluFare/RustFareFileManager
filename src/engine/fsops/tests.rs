@@ -388,3 +388,27 @@ fn archives_are_known_and_extract_with_windows_tar() {
     }
     assert!(extract_with_tar(&sb.p("yok.7z"), &sb.p("bos")).is_err());
 }
+
+#[test]
+fn compare_lists_finds_missing_and_changed_items() {
+    let sb = Sandbox::new("karsilastir");
+    let (a, b) = (sb.p("a"), sb.p("b"));
+    for d in [&a, &b] {
+        fs::create_dir_all(d.join("ortak_klasor")).unwrap();
+        fs::write(d.join("ayni.txt"), "x").unwrap();
+    }
+    fs::write(a.join("yalniz_a.txt"), "x").unwrap();
+    fs::write(a.join("farkli.txt"), "kisa").unwrap();
+    fs::write(b.join("FARKLI.txt"), "daha uzun").unwrap();
+    // aynı içerik ve zaman: "ayni.txt" iki tarafta aynı zamanı alsın
+    let t = fs::metadata(a.join("ayni.txt")).unwrap().modified().unwrap();
+    fs::File::options().write(true).open(b.join("ayni.txt")).unwrap().set_modified(t).unwrap();
+    let (da, db) = compare_lists(&read_dir(&a).unwrap(), &read_dir(&b).unwrap());
+    let names = |v: Vec<PathBuf>| {
+        let mut n: Vec<String> = v.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(da), ["farkli.txt", "yalniz_a.txt"]);
+    assert_eq!(names(db), ["FARKLI.txt"], "ad büyük/küçük harf duyarsız eşleşir; klasörler ve aynı dosya seçilmez");
+}
