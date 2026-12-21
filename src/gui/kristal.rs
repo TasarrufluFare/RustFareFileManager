@@ -84,6 +84,11 @@ pub fn hex_flat(c: Pos2, r: f32) -> Vec<Pos2> {
     regular(6, c, r, 0.0)
 }
 
+/// Giriş peteğinde `i`. gözün merkezi: düz üstlü altıgenler zikzak dizilir, kenarlar arasında 6 nokta boşluk.
+pub fn hive_center(i: usize, origin: Pos2, r: f32) -> Pos2 {
+    pos2(origin.x + i as f32 * (1.5 * r + 6.0), origin.y + (i % 2) as f32 * (3f32.sqrt() * r + 6.0) / 2.0)
+}
+
 /// Kristal renkleri; vurgu ayardaki vurgu rengi.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
@@ -266,6 +271,17 @@ mod tests {
         assert_eq!(wheel_step(ViewMode::Large, true), ViewMode::Large);
         assert_eq!(wheel_step(ViewMode::Tiles, false), ViewMode::Small);
         assert_eq!(wheel_step(ViewMode::Small, false), ViewMode::Details);
+    }
+
+    #[test]
+    fn hive_cells_do_not_overlap() {
+        let r = 50.0;
+        let c: Vec<_> = (0..12).map(|i| hive_center(i, pos2(0.0, 0.0), r)).collect();
+        for i in 0..12 {
+            for j in i + 1..12 {
+                assert!(c[i].distance(c[j]) >= 3f32.sqrt() * r - 0.01, "{i}-{j}: {}", c[i].distance(c[j]));
+            }
+        }
     }
 
     #[test]

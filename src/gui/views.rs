@@ -1079,6 +1079,9 @@ impl App {
     }
 
     fn draw_home(&mut self, ui: &mut egui::Ui) {
+        if self.settings.ui_style == UiStyle::Kristal {
+            return self.kristal_home(ui);
+        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(4.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
@@ -1111,6 +1114,92 @@ impl App {
                     r.context_menu(|ui| this.folder_tile_menu(ui, &p, true));
                 });
 
+                self.draw_recent(ui);
+            });
+        });
+    }
+
+    /// Kristal Giriş: ilk 12 sabit klasör altıgen petek gözlerinde (klasik kutucukla aynı eylemler), sonda "+ Sabitle"
+    /// gözü (bırakılan klasörleri sabitler), fazlası klasik kutucuklarla, altında son kullanılanlar.
+    fn kristal_home(&mut self, ui: &mut egui::Ui) {
+        const MAX: usize = 12;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+                Self::section_title(ui, "Sabitlenenler");
+                let items = self.tabs[self.active].items.clone();
+                let pal = kristal::palette(ui.visuals().dark_mode, self.settings.accent);
+                let r = 48.0;
+                let step = 1.5 * r + 6.0;
+                let cells = items.len().min(MAX) + 1;
+                let per_row = (((ui.available_width() - 2.0 * r) / step).floor() as usize + 1).max(2);
+                let rows = cells.div_ceil(per_row);
+                let row_h = 3f32.sqrt() * r * 1.5 + 14.0;
+                let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * row_h + 6.0), Sense::hover());
+                for i in 0..cells {
+                    let origin = area.min + vec2(r + 2.0, 3f32.sqrt() * r / 2.0 + 4.0 + (i / per_row) as f32 * row_h);
+                    let c = kristal::hive_center(i % per_row, origin, r);
+                    let hit = Rect::from_center_size(c, vec2(1.7 * r, 1.6 * r));
+                    let resp = ui.interact(hit, ui.id().with(("hive", i)), Sense::click());
+                    let drop = resp.dnd_hover_payload::<DragPaths>().is_some();
+                    let p = ui.painter();
+                    if i == cells - 1 {
+                        // "+ Sabitle": kesikli çerçeve; üstüne bırakılan klasörler sabitlenir.
+                        let mut pts = kristal::hex_flat(c, r - 2.0);
+                        pts.push(pts[0]);
+                        let col = if drop || resp.hovered() { pal.accent } else { pal.edge };
+                        p.extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.5_f32, col), 6.0, 5.0));
+                        p.text(c, egui::Align2::CENTER_CENTER, "+ Sabitle", FontId::proportional(12.5), pal.text_weak);
+                        if let Some(pl) = resp.dnd_release_payload::<DragPaths>() {
+                            for d in pl.0.iter().filter(|d| d.is_dir()) {
+                                self.actions.push(Action::Pin(d.clone()));
+                            }
+                        }
+                        if resp.clicked() {
+                            self.toast("Bir klasörü buraya sürükleyin ya da klasöre sağ tıklayıp Sabitle'yi seçin.");
+                        }
+                        continue;
+                    }
+                    let e = &items[i];
+                    let sel = self.tabs[self.active].selected.contains(&e.path);
+                    let fill = if sel { pal.accent.gamma_multiply(0.22) } else if resp.hovered() || drop { pal.accent.gamma_multiply(0.08) } else { pal.panel.gamma_multiply(0.85) };
+                    let stroke = egui::Stroke::new(if sel { 2.0_f32 } else { 1.2 }, if sel || drop { pal.accent } else { pal.edge });
+                    p.add(egui::Shape::convex_polygon(kristal::hex_flat(c, r - 2.0), fill, stroke));
+                    kristal_shape(p, kristal::Kind::Dir, c - vec2(0.0, 13.0), 11.0, 1.0);
+                    let gl = galley_centered(ui, &e.name, FontId::proportional(12.0), pal.text, 1.5 * r, 1);
+                    p.galley(pos2(c.x - gl.size().x / 2.0, c.y + 8.0), gl, pal.text);
+                    let resp = resp.on_hover_text(e.path.display().to_string());
+                    if resp.clicked() {
+                        if let Some(ix) = self.tabs[self.active].index_of(&e.path) {
+                            self.tabs[self.active].select_only(ix);
+                        }
+                    }
+                    if resp.double_clicked() || (resp.clicked() && self.settings.single_click) {
+                        self.actions.push(Action::Navigate(Loc::Dir(e.path.clone())));
+                    }
+                    if resp.middle_clicked() {
+                        self.actions.push(Action::NewTab(Loc::Dir(e.path.clone())));
+                    }
+                    if let Some(pl) = resp.dnd_release_payload::<DragPaths>() {
+                        let mode = drop_mode(ui, &pl.0, &e.path);
+                        self.actions.push(Action::Drop { paths: pl.0.clone(), dest: e.path.clone(), mode });
+                    }
+                    let path = e.path.clone();
+                    resp.context_menu(|ui| self.folder_tile_menu(ui, &path, true));
+                }
+                if items.len() > MAX {
+                    let rest = items[MAX..].to_vec();
+                    self.tiles_grid(ui, &rest, |this, ui, e, w| {
+                        let sel = this.tabs[this.active].selected.contains(&e.path);
+                        let sub = e.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                        let r = this.tile(ui, w, IconKey::Thumb { path: e.path.clone(), size: 96 }, &e.name, &sub, None, sel);
+                        if r.double_clicked() || (r.clicked() && this.settings.single_click) {
+                            this.actions.push(Action::Navigate(Loc::Dir(e.path.clone())));
+                        }
+                        let p = e.path.clone();
+                        r.context_menu(|ui| this.folder_tile_menu(ui, &p, true));
+                    });
+                }
+                ui.add_space(10.0);
                 self.draw_recent(ui);
             });
         });
