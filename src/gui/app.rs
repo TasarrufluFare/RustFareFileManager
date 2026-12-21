@@ -774,6 +774,8 @@ pub struct App {
     pub split_side: usize,
     /// Kristal HUD'una tıklandı: İşlemler penceresini öne getir.
     pub jobs_raise: bool,
+    /// Ayarlar penceresinin en üste kaydırıldığı sekme (açılınca/sekme değişince sıfırlanır).
+    pub settings_scrolled_for: Option<u8>,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
@@ -884,6 +886,7 @@ impl App {
             split: None,
             split_side: 0,
             jobs_raise: false,
+            settings_scrolled_for: None,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),

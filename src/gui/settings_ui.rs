@@ -18,8 +18,13 @@ const ACCENTS: [(&str, [u8; 3]); 8] = [
 impl App {
     pub fn draw_settings(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
+            self.settings_scrolled_for = None;
             return;
         }
+        // Pencere her açıldığında ve sekme değiştiğinde içerik en üstten başlar (eski kaydırma konumu
+        // "Arayüz" ve "Tema" bölümlerini gizliyordu).
+        let to_top = self.settings_scrolled_for != Some(self.settings_tab);
+        self.settings_scrolled_for = Some(self.settings_tab);
         let mut open = true;
         // Ayarlar penceresi de renk ve saydamlık ayarlarına uyar.
         let frame = egui::Frame::window(&ctx.style()).fill(self.settings.area_fill(crate::gui::colors::Area::Popup, self.theme_dark()));
@@ -41,7 +46,11 @@ impl App {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).auto_shrink([false, true]).show(ui, |ui| {
+                let mut area = egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).auto_shrink([false, true]);
+                if to_top {
+                    area = area.vertical_scroll_offset(0.0);
+                }
+                area.show(ui, |ui| {
                     match self.settings_tab {
                         0 => self.settings_appearance(ui),
                         1 => self.settings_colors(ui),

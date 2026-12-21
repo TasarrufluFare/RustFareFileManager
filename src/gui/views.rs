@@ -802,12 +802,12 @@ impl App {
         if !renaming {
             let name_c = self.settings.name_color(e.is_dir, pal.text).gamma_multiply(alpha);
             let gl = galley_centered(ui, &e.display_name(self.settings.show_ext), FontId::proportional(12.5), name_c, card.width() - 10.0, 1);
-            p.galley(pos2(card.center().x - gl.size().x / 2.0, card.bottom() - 38.0), gl, name_c);
+            p.galley(pos2(card.center().x, card.bottom() - 38.0), gl, name_c);
         }
         let sub = if e.is_dir { App::type_name(e) } else { fsops::format_size(e.size) };
         let weak = self.settings.secondary_color(pal.text_weak);
         let gl = galley_centered(ui, &sub, FontId::proportional(10.5), weak, card.width() - 10.0, 1);
-        p.galley(pos2(card.center().x - gl.size().x / 2.0, card.bottom() - 19.0), gl, weak);
+        p.galley(pos2(card.center().x, card.bottom() - 19.0), gl, weak);
     }
 
     /// Kristal kart kipinde sıralama başlıkları: AD / TARİH / TÜR / BOYUT (etkin olan vurgulu, ok yönüyle).
@@ -1166,7 +1166,7 @@ impl App {
                     p.add(egui::Shape::convex_polygon(kristal::hex_flat(c, r - 2.0), fill, stroke));
                     kristal_shape(p, kristal::Kind::Dir, c - vec2(0.0, 13.0), 11.0, 1.0);
                     let gl = galley_centered(ui, &e.name, FontId::proportional(12.0), pal.text, 1.5 * r, 1);
-                    p.galley(pos2(c.x - gl.size().x / 2.0, c.y + 8.0), gl, pal.text);
+                    p.galley(pos2(c.x, c.y + 8.0), gl, pal.text);
                     let resp = resp.on_hover_text(e.path.display().to_string());
                     if resp.clicked() {
                         if let Some(ix) = self.tabs[self.active].index_of(&e.path) {
