@@ -6,6 +6,7 @@ pub mod burst;
 pub mod cloud;
 pub mod colors;
 pub mod gallery;
+pub mod kristal;
 pub mod icons;
 pub mod search_commands;
 pub mod search_popup;
