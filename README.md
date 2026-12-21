@@ -44,6 +44,8 @@ cargo run --release
 
 ## Özellikler
 
+- **Kristal arayüzü:** Ayarlar → Görünüm → Arayüz'den seçilen geometrik görünüm (kesik köşeli kartlar, altıgen Giriş, disk halkaları); bütün özellikler ve kısayollar aynı.
+
 - **Gezinme:** sekmeler, geri/ileri/yukarı, düzenlenebilir adres çubuğu + alt klasör açılır menülü kırıntı yolu, `%ORTAM%` değişkenleri, UNC yolları, yeni pencere
 - **Gezinti bölmesi:** Giriş, Galeri, OneDrive ve diğer bulut klasörleri (Dropbox, Google Drive… Windows'a kayıtlı olanlar), Hızlı erişim (sabitle/kaldır), Bu bilgisayar (kullanıcı klasörleri ve sürücüler, genişletilebilir klasör ağacı), Ağ (ağdaki bilgisayarlar ve cihazlar), Linux (WSL dağıtımları), Geri Dönüşüm Kutusu. Öğeler Windows Gezgini'nin kendi gezinti bölmesi listesinden okunur; adres çubuğuna `ağ`, `linux`, `galeri` veya `\\BİLGİSAYAR` yazılabilir
 - **Görünümler:** çok büyük / büyük / orta / küçük simgeler, liste, ayrıntılar (sıralanabilir, boyutlandırılabilir ve gizlenebilir sütunlar), döşemeler, içerik; Windows küçük resimleri ve simgeleri, Ctrl+fare tekerleğiyle boyut
