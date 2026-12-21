@@ -772,6 +772,8 @@ pub struct App {
     pub split: Option<[usize; 2]>,
     /// Bölünmüş görünümde etkin sekmenin olduğu taraf (0 sol, 1 sağ).
     pub split_side: usize,
+    /// Kristal HUD'una tıklandı: İşlemler penceresini öne getir.
+    pub jobs_raise: bool,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
     pub calc_cancel: Arc<AtomicBool>,
     pub ctx: egui::Context,
@@ -881,6 +883,7 @@ impl App {
             quick_look: false,
             split: None,
             split_side: 0,
+            jobs_raise: false,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
             ctx: ctx.clone(),

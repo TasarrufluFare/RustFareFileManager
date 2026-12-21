@@ -1290,9 +1290,27 @@ impl App {
 
     fn draw_status(&mut self, ctx: &egui::Context) {
         let fill = self.settings.area_fill(Area::Status, self.theme_dark());
-        egui::TopBottomPanel::bottom("status").frame(egui::Frame::side_top_panel(&ctx.style()).fill(fill)).show(ctx, |ui| {
+        let kristal_ui = self.settings.ui_style == UiStyle::Kristal;
+        let frame = if kristal_ui {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 7))
+        } else {
+            egui::Frame::side_top_panel(&ctx.style()).fill(fill)
+        };
+        egui::TopBottomPanel::bottom("status").frame(frame).show_separator_line(!kristal_ui).show(ctx, |ui| {
             self.apply_area_text(ui, Area::Status);
+            if kristal_ui {
+                // HUD: kesik köşeli şerit; tıklayınca İşlemler penceresi öne gelir.
+                let pal = kristal::palette(ui.visuals().dark_mode, self.settings.accent);
+                let r = ui.max_rect().expand2(Vec2::new(10.0, 4.0));
+                ui.painter().add(egui::Shape::convex_polygon(kristal::cut_corners(r, 10.0), fill, egui::Stroke::new(1.0_f32, pal.accent.gamma_multiply(0.7))));
+                if ui.interact(r, ui.id().with("hud"), Sense::click()).clicked() {
+                    self.jobs_raise = true;
+                }
+            }
             ui.horizontal(|ui| {
+                if kristal_ui {
+                    ui.label(RichText::new("◈").color(kristal::palette(ui.visuals().dark_mode, self.settings.accent).accent));
+                }
                 ui.spacing_mut().item_spacing.x = 14.0;
                 let a = self.active;
                 let tab = &self.tabs[a];
@@ -1355,7 +1373,18 @@ impl App {
                     if ui.add(egui::Button::new(self.ic(g::LIST, "☰")).selected(v == ViewMode::Details).frame(false)).on_hover_text("Ayrıntılar").clicked() {
                         self.actions.push(Action::SetView(ViewMode::Details));
                     }
-                    if self.jobs.busy() {
+                    if self.jobs.busy() && kristal_ui {
+                        // İlk iş: ilerleme çubuğu, yüzde, ad (+N iş).
+                        let j = &self.jobs.active[0];
+                        let f = j.progress.fraction();
+                        let acc = kristal::palette(ui.visuals().dark_mode, self.settings.accent).accent;
+                        ui.add_space(12.0);
+                        let (bar, _) = ui.allocate_exact_size(Vec2::new(150.0, 8.0), Sense::hover());
+                        ui.painter().rect_filled(bar, 2.0, acc.gamma_multiply(0.2));
+                        ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height())), 2.0, acc);
+                        let more = if self.jobs.active.len() > 1 { format!("  +{} iş", self.jobs.active.len() - 1) } else { String::new() };
+                        ui.label(format!("⟳ {}  %{:.0}{more}", kristal::fit_name(&j.title, 48), f * 100.0));
+                    } else if self.jobs.busy() {
                         ui.add_space(12.0);
                         ui.spinner();
                         ui.label(format!("{} işlem sürüyor", self.jobs.active.len()));
@@ -1377,6 +1406,9 @@ impl App {
             .collect();
         if visible.is_empty() {
             return;
+        }
+        if std::mem::take(&mut self.jobs_raise) {
+            ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new("İşlemler")));
         }
         egui::Window::new("İşlemler")
             .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -36.0))
