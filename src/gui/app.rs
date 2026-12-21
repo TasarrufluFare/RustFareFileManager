@@ -90,6 +90,8 @@ pub struct Settings {
     pub col_widths: [f32; COLS],
     pub col_visible: [bool; COLS],
     pub confirm_trash: bool,
+    /// Arşivleri (ZIP, 7z, RAR, tar…) çift tıklayınca klasör gibi aç.
+    pub archives_as_folders: bool,
     pub single_click: bool,
     pub tabs: Vec<PathBuf>,
     pub dark: Option<bool>,
@@ -291,6 +293,7 @@ impl Default for Settings {
             col_widths: [300.0, 150.0, 150.0, 90.0, 150.0, 80.0, 320.0],
             col_visible: [true, true, true, true, false, false, true],
             confirm_trash: false,
+            archives_as_folders: true,
             single_click: false,
             tabs: Vec::new(),
             dark: None,
@@ -1587,6 +1590,14 @@ impl App {
                 self.new_tab(Loc::Dir(path.to_path_buf()));
             } else {
                 self.navigate(Loc::Dir(path.to_path_buf()));
+            }
+        } else if self.settings.archives_as_folders && fsops::is_archive(&path.to_string_lossy().to_lowercase()) {
+            // Arşivi Windows'un kabuğuyla klasör gibi aç (7z/RAR/tar Windows 11'de; ZIP her sürümde).
+            let loc = Loc::Shell(path.to_string_lossy().to_string(), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            if new_tab {
+                self.new_tab(loc);
+            } else {
+                self.navigate(loc);
             }
         } else {
             crate::platform::launch::open_files(vec![path.to_path_buf()], self.settings.sort_key, self.settings.sort_asc);

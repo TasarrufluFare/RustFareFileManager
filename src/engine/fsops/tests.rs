@@ -366,3 +366,25 @@ fn parallel_copy_of_a_tree_keeps_every_file_and_the_skip_rule() {
     assert_eq!(fs::read_to_string(sb.p("hedef/kaynak/k0/f0.txt")).unwrap(), "eski", "Atla: var olan dosyaya dokunulmaz");
     assert_eq!(p.fraction(), 1.0);
 }
+
+#[test]
+fn archives_are_known_and_extract_with_windows_tar() {
+    assert!(is_archive("a.7z") && is_archive("a.rar") && is_archive("a.tar.gz") && is_archive("a.zip"));
+    assert!(!is_archive("a.txt") && !is_archive("a.svgz"));
+    assert_eq!(archive_stem("Yedek.tar.gz"), "Yedek");
+    assert_eq!(archive_stem("Yedek.7z"), "Yedek");
+    let sb = Sandbox::new("arsiv");
+    let src = sb.p("kaynak");
+    fs::create_dir_all(src.join("alt")).unwrap();
+    fs::write(src.join("a.txt"), "merhaba").unwrap();
+    fs::write(src.join("alt").join("b.txt"), "iki").unwrap();
+    let tar = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("tar.exe");
+    for (name, args) in [("d.7z", vec!["--format", "7zip", "-cf"]), ("d.tar.gz", vec!["-czf"])] {
+        let st = std::process::Command::new(&tar).args(&args).arg(sb.p(name)).args(["a.txt", "alt"]).current_dir(&src).status().unwrap();
+        assert!(st.success(), "{name} oluşturulamadı");
+        let dest = sb.p(&format!("cikti_{name}"));
+        extract_with_tar(&sb.p(name), &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("alt").join("b.txt")).unwrap(), "iki", "{name}");
+    }
+    assert!(extract_with_tar(&sb.p("yok.7z"), &sb.p("bos")).is_err());
+}

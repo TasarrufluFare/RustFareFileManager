@@ -1150,6 +1150,44 @@ pub fn compress_zip(paths: &[PathBuf], zip_path: &Path, progress: &Progress) -> 
     res
 }
 
+/// Arşiv mi (Windows 11'in kabuğu klasör gibi açar; Windows'un `tar.exe`'si ayıklar)? `name` küçük harfli ad.
+pub fn is_archive(name: &str) -> bool {
+    const EXTS: [&str; 13] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".gz", ".tbz2", ".tar.bz2", ".bz2", ".txz", ".tar.xz", ".xz"];
+    EXTS.iter().any(|e| name.ends_with(e)) && !name.ends_with(".svgz")
+}
+
+/// Arşivin uzantısız adı: "a.tar.gz" → "a".
+pub fn archive_stem(name: &str) -> &str {
+    for e in [".tar.gz", ".tar.bz2", ".tar.xz"] {
+        if name.len() > e.len() && name.to_lowercase().ends_with(e) {
+            return &name[..name.len() - e.len()];
+        }
+    }
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+/// ZIP dışındaki arşivleri Windows'un kendi `tar.exe`'siyle (libarchive: 7z, RAR, tar, gz, bz2, xz) `dest` içine açar.
+/// Yeni bağımlılık yok; araç Windows 10 1803'ten beri sistemde. `dest` boş, yeni bir klasör olmalı.
+#[cfg(windows)]
+pub fn extract_with_tar(archive: &Path, dest: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    fs::create_dir_all(dest)?;
+    let tar = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("tar.exe");
+    let out = std::process::Command::new(tar)
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(io::Error::other(if msg.is_empty() { format!("tar.exe çıkış kodu {:?}", out.status.code()) } else { msg }))
+    }
+}
+
 pub fn extract_zip(zip_path: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
     let file = fs::File::open(zip_path)?;
     let mut za = zip::ZipArchive::new(file).map_err(io::Error::other)?;

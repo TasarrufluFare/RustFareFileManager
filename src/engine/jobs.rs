@@ -238,7 +238,12 @@ pub fn do_compress(paths: Vec<PathBuf>, zip_path: PathBuf) -> impl FnOnce(&Progr
 pub fn do_extract(zip_path: PathBuf, dest: PathBuf) -> impl FnOnce(&Progress) -> JobOutput + Send + 'static {
     move |p| {
         let mut out = JobOutput::new();
-        match fsops::extract_zip(&zip_path, &dest, p) {
+        let name = zip_path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let r = if name.ends_with(".zip") { fsops::extract_zip(&zip_path, &dest, p) } else { fsops::extract_with_tar(&zip_path, &dest) };
+        if r.is_err() {
+            let _ = fsops::remove_any(&dest);
+        }
+        match r {
             Ok(()) => {
                 out.select = vec![dest.clone()];
                 out.undo = Some(UndoAction::Retrash(vec![dest]));
@@ -354,6 +359,6 @@ pub fn zip_name_for(paths: &[PathBuf]) -> Option<PathBuf> {
 
 pub fn extract_dest_for(zip: &Path) -> Option<PathBuf> {
     let dir = zip.parent()?;
-    let stem = zip.file_stem()?.to_string_lossy().to_string();
+    let stem = fsops::archive_stem(&zip.file_name()?.to_string_lossy()).to_string();
     Some(fsops::unique_path(dir, &stem, true))
 }

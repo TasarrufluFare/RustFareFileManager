@@ -733,7 +733,7 @@ impl App {
                 let _ = win::open_verb(&e.path, "edit");
             }
         }
-        if e.ext == "zip" && !multi && ui.button("Tümünü ayıkla").clicked() {
+        if !e.is_dir && fsops::is_archive(&e.name.to_lowercase()) && !multi && ui.button("Tümünü ayıkla").clicked() {
             self.actions.push(Action::Extract(e.path.clone()));
         }
         if (searching || crate::gui::gallery::is_gallery(&self.tabs[a].loc)) && ui.button("Dosya konumunu aç").clicked() {

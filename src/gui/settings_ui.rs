@@ -294,6 +294,7 @@ impl App {
         Self::section(ui, "Davranış");
         ui.checkbox(&mut self.settings.single_click, "Öğeleri tek tıklamayla aç");
         ui.checkbox(&mut self.settings.confirm_trash, "Geri Dönüşüm Kutusu'na taşımadan önce onay iste");
+        ui.checkbox(&mut self.settings.archives_as_folders, "Arşivleri (ZIP, 7z, RAR, tar) klasör gibi aç");
         if before != (self.settings.show_hidden, self.settings.show_protected, self.settings.folders_first) {
             self.rebuild_all();
         }
