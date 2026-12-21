@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
 
-use crate::gui::app::{Action, App, Dialog, DialogKind, DragPaths, Loc, ViewMode, COL_NAMES};
+use crate::gui::app::{Action, App, Dialog, DialogKind, DragPaths, Loc, UiStyle, ViewMode, COL_NAMES};
+use crate::gui::kristal;
 use crate::gui::colors::Area;
 use crate::engine::fsops::{self, Conflict, SortKey, TransferMode};
 use crate::gui::icons::IconKey;
@@ -247,7 +248,14 @@ impl App {
                     } else {
                         Color32::TRANSPARENT
                     };
-                    ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, bg);
+                    if self.settings.ui_style == UiStyle::Kristal {
+                        // Kesik köşeli sekme; etkin olanın kenarı vurgu renginde.
+                        let pts = kristal::cut_corners(rect.shrink2(Vec2::new(1.0, 2.0)), 9.0);
+                        let stroke = if active { egui::Stroke::new(1.2_f32, kristal::palette(vis.dark_mode, self.settings.accent).accent) } else { egui::Stroke::NONE };
+                        ui.painter().add(egui::Shape::convex_polygon(pts, bg, stroke));
+                    } else {
+                        ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, bg);
+                    }
                     // Etkin olmayan sekmeler arasında ince ayraç
                     if !active && i + 1 != self.active && i + 1 < n {
                         ui.painter().vline(rect.right() + 1.0, rect.y_range().shrink(9.0), vis.widgets.noninteractive.bg_stroke);
@@ -398,8 +406,21 @@ impl App {
                     }
                     let search_w = (ui.available_width() * 0.26).clamp(150.0, 340.0);
                     let scope_w = self.search_scope_width(ui);
-                    let addr_w = ui.available_width() - search_w - scope_w - 3.0 * ui.spacing().item_spacing.x - 4.0;
+                    let kristal_ui = self.settings.ui_style == UiStyle::Kristal;
+                    let toggle_w = if kristal_ui { 2.0 * 30.0 + 2.0 * ui.spacing().item_spacing.x } else { 0.0 };
+                    let addr_w = ui.available_width() - search_w - scope_w - toggle_w - 3.0 * ui.spacing().item_spacing.x - 4.0;
                     self.draw_breadcrumb(ui, addr_w);
+                    if kristal_ui {
+                        // Izgara / liste: hatırlanan kart boyutu ya da liste türü korunur (kristal::grid_button/list_button).
+                        let v = self.settings.view;
+                        let list = kristal::kmode(v) == kristal::KMode::List;
+                        if ui.add(egui::Button::new("▦").selected(!list).min_size(Vec2::new(30.0, 28.0))).on_hover_text("Izgara (kartlar)").clicked() {
+                            self.actions.push(Action::SetView(kristal::grid_button(v)));
+                        }
+                        if ui.add(egui::Button::new("☰").selected(list).min_size(Vec2::new(30.0, 28.0))).on_hover_text("Liste").clicked() {
+                            self.actions.push(Action::SetView(kristal::list_button(v)));
+                        }
+                    }
                     self.draw_search_scope(ui, scope_w);
                     self.draw_search_box(ui, search_w);
                 });
@@ -542,7 +563,15 @@ impl App {
                     // Alt klasör açılır menüsü
                     let last = k + 1 == n;
                     if let Loc::Dir(d) = &l {
-                        let chev = if self.has_icon_font { RichText::new(g::CHEV_RIGHT.to_string()).family(egui::FontFamily::Name("icons".into())).size(9.0) } else { RichText::new("›") };
+                        let chev = if self.settings.ui_style == UiStyle::Kristal {
+                            // Yol zinciri: düzeyler arasında elmas düğüm; son düzeyde dolu, öncekilerde boş.
+                            let acc = kristal::palette(ui.visuals().dark_mode, self.settings.accent).accent;
+                            RichText::new(if last { "◆" } else { "◇" }).size(10.0).color(acc)
+                        } else if self.has_icon_font {
+                            RichText::new(g::CHEV_RIGHT.to_string()).family(egui::FontFamily::Name("icons".into())).size(9.0)
+                        } else {
+                            RichText::new("›")
+                        };
                         let d = d.clone();
                         egui::containers::menu::MenuButton::from_button(egui::Button::new(chev).frame(false).min_size(Vec2::new(16.0, 24.0))).ui(ui, |ui| {
                             ui.set_max_height(400.0);
@@ -696,6 +725,15 @@ impl App {
         let fill = self.settings.area_fill(Area::Toolbar, self.theme_dark());
         egui::TopBottomPanel::top("commands").frame(egui::Frame::side_top_panel(&ctx.style()).fill(fill)).show(ctx, |ui| {
             self.apply_area_text(ui, Area::Toolbar);
+            if self.settings.ui_style == UiStyle::Kristal {
+                // Eylem şeridi: köşeli düğmeler, üzerine gelince vurgu kenarı.
+                let acc = kristal::palette(ui.visuals().dark_mode, self.settings.accent).accent;
+                let w = &mut ui.visuals_mut().widgets;
+                for st in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                    st.corner_radius = egui::CornerRadius::ZERO;
+                }
+                w.hovered.bg_stroke = egui::Stroke::new(1.0_f32, acc);
+            }
             ui.add_space(3.0);
             ui.horizontal(|ui| {
                 let a = self.active;
@@ -843,7 +881,17 @@ impl App {
     }
 
     pub fn view_menu(&mut self, ui: &mut egui::Ui) {
-        for v in ViewMode::ALL {
+        if self.settings.ui_style == UiStyle::Kristal {
+            // Kristal'de yalnızca farklı görünen dört seçenek.
+            let cur = kristal::kmode(self.settings.view);
+            for (label, v) in [("Liste", ViewMode::Details), ("Küçük kartlar", ViewMode::Small), ("Orta kartlar", ViewMode::Medium), ("Büyük kartlar", ViewMode::Large)] {
+                if ui.radio(cur == kristal::kmode(v), label).clicked() {
+                    self.actions.push(Action::SetView(v));
+                    ui.close();
+                }
+            }
+        }
+        for v in ViewMode::ALL.into_iter().filter(|_| self.settings.ui_style == UiStyle::Classic) {
             let r = ui.radio(self.settings.view == v, v.label()).on_hover_text(v.shortcut());
             if r.clicked() {
                 self.actions.push(Action::SetView(v));
