@@ -199,6 +199,8 @@ impl App {
         Self::section(ui, "Animasyon");
         ui.checkbox(&mut self.settings.open_animation, "Açılışta yumuşak belirme animasyonu");
         ui.weak("Pencere açılırken kısa bir süre (yaklaşık 0,2 sn) saydamdan görünür hâle gelir.");
+        ui.checkbox(&mut self.settings.tab_slash, "Sekme kapatırken kılıç kesiği animasyonu");
+        ui.weak("Kapanan sekme çapraz bir kesikle ikiye ayrılıp dağılır (yaklaşık 0,5 sn).");
 
         Self::section(ui, "Başlık çubuğu");
         ui.checkbox(&mut self.settings.custom_titlebar, "Windows 11 tarzı başlık çubuğu (sekmeler başlıkta)");

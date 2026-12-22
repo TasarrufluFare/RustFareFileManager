@@ -235,6 +235,13 @@ pub fn presets() -> Vec<Preset> {
             colors: c([140, 90, 30], [60, 48, 36], [130, 116, 98], [236, 226, 208], [248, 242, 230], [242, 234, 218], [251, 247, 238], [200, 170, 120]),
         },
         Preset {
+            // Neon sarı vurgu, turkuaz ikincil yazı, mürekkep siyahı zemin; saydamlıkta çok koyu kızıl-mor ton
+            // (parlak kırmızı ton panelleri şarap rengine boyuyordu).
+            name: "Siberpunk",
+            accent: Some([252, 238, 10]),
+            colors: c([252, 238, 10], [232, 250, 255], [2, 215, 242], [10, 8, 16], [22, 16, 30], [16, 11, 24], [13, 10, 20], [46, 6, 30]),
+        },
+        Preset {
             name: "Yüksek kontrast",
             accent: Some([255, 230, 0]),
             colors: c([255, 230, 0], [255, 255, 255], [200, 200, 200], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]),
@@ -341,5 +348,26 @@ impl App {
         }
         let bg = self.settings.area_base(a, self.theme_dark());
         style_widgets(ui.visuals_mut(), bg, auto_text(bg), self.accent_color());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Siberpunk teması var ve yazıları zeminlerinde okunur (WCAG 4.5:1, ikincil yazı 3:1).
+    #[test]
+    fn siberpunk_preset_is_readable() {
+        let p = presets().into_iter().find(|p| p.name == "Siberpunk").expect("Siberpunk teması");
+        let c = &p.colors;
+        let tint = rgb(c.tint.unwrap());
+        let plain = [c.content, c.nav, c.title].map(|x| rgb(x.unwrap()));
+        for bg in plain.into_iter().chain(plain.map(|b| lerp(b, tint, c.tint_strength))) {
+            assert!(luminance(bg) < 0.02, "zemin mürekkep siyahına yakın kalmalı (saydamlık tonuyla da)");
+            assert!(contrast(rgb(c.folder_text.unwrap()), bg) >= 4.5);
+            assert!(contrast(rgb(c.file_text.unwrap()), bg) >= 4.5);
+            assert!(contrast(rgb(c.secondary_text.unwrap()), bg) >= 3.0);
+        }
+        assert!(p.accent.is_some());
     }
 }

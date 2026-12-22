@@ -11,5 +11,6 @@ pub mod icons;
 pub mod search_commands;
 pub mod search_popup;
 pub mod settings_ui;
+pub mod slash;
 pub mod ui;
 pub mod views;

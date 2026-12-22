@@ -234,11 +234,13 @@ impl App {
                 let w = (avail / n as f32 - 2.0).clamp(56.0, 240.0);
 
                 let mut x = full.left() + left_pad;
+                self.tab_rects.clear();
                 for i in 0..n {
                     let active = i == self.active;
                     // Etkin sekme adres çubuğu renginde olduğundan yazısı da ona göre
                     let fg = if active { active_text.map(|c| if focused { c } else { c.gamma_multiply(0.6) }).unwrap_or(fg) } else { fg };
                     let rect = egui::Rect::from_min_size(egui::pos2(x, tab_top), Vec2::new(w, tab_h));
+                    self.tab_rects.push(rect);
                     x += w + 2.0;
                     let resp = ui.interact(rect, ui.id().with(("tab", i)), Sense::click());
                     let bg = if active {

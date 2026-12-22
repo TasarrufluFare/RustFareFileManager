@@ -138,6 +138,8 @@ pub struct Settings {
     pub readability: bool,
     /// Pencere açılırken yumuşak belirme animasyonu.
     pub open_animation: bool,
+    /// Sekme kapatırken kılıç kesiği animasyonu.
+    pub tab_slash: bool,
     /// Tüm bilgisayar arama dizini (Everything benzeri) açık mı?
     pub index_enabled: bool,
     /// Dizine alınmayacak sürücüler (ör. "D:").
@@ -329,6 +331,7 @@ impl Default for Settings {
             custom_titlebar: true,
             readability: true,
             open_animation: true,
+            tab_slash: true,
             index_enabled: true,
             index_skip_drives: Vec::new(),
             index_excludes: Vec::new(),
@@ -774,6 +777,9 @@ pub struct App {
     pub split_side: usize,
     /// Kristal HUD'una tıklandı: İşlemler penceresini öne getir.
     pub jobs_raise: bool,
+    /// Sekmelerin son çizildiği yerler (kapatma animasyonu için) ve süren kesikler.
+    pub tab_rects: Vec<egui::Rect>,
+    pub tab_cuts: Vec<crate::gui::slash::TabCut>,
     /// Ayarlar penceresinin en üste kaydırıldığı sekme (açılınca/sekme değişince sıfırlanır).
     pub settings_scrolled_for: Option<u8>,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
@@ -886,6 +892,8 @@ impl App {
             split: None,
             split_side: 0,
             jobs_raise: false,
+            tab_rects: Vec::new(),
+            tab_cuts: Vec::new(),
             settings_scrolled_for: None,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
@@ -1457,6 +1465,18 @@ impl App {
         }
         if let Some(h) = self.tabs[i].search.take() {
             h.stop();
+        }
+        if let Some(&rect) = self.tab_rects.get(i).filter(|_| self.settings.tab_slash) {
+            let v = self.ctx.style().visuals.clone();
+            self.tab_cuts.push(crate::gui::slash::TabCut {
+                rect,
+                title: self.tabs[i].loc.title(),
+                fill: self.settings.area_fill(crate::gui::colors::Area::Toolbar, self.theme_dark()).to_opaque(),
+                text: v.text_color(),
+                blade: v.selection.stroke.color,
+                start: std::time::Instant::now(),
+            });
+            self.ctx.request_repaint();
         }
         self.tabs.remove(i);
         if let Some(s) = &mut self.split {
@@ -3262,6 +3282,9 @@ impl eframe::App for App {
         self.draw_quick_look(ctx);
         self.show_search_popup(ctx);
         self.show_burst(ctx);
+        if crate::gui::slash::draw(ctx, &mut self.tab_cuts) {
+            ctx.request_repaint();
+        }
         self.sync_background(ctx, frame);
         // Dizin değişiklikleri yalnızca görünür bir tüm bilgisayar araması ya da Arama ayarları
         // açıkken arayüzü yeniden çizdirsin.
