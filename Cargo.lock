@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "rustfare"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -2710,7 +2710,7 @@ dependencies = [
 
 [[package]]
 name = "rustfare-setup"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "embed-resource",
