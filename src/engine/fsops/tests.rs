@@ -2,8 +2,8 @@
 //!
 //! GÜVENLİK: Tüm testler YALNIZCA `testfiles/` klasörü içinde, her test için
 //! oluşturulan geçici bir alt klasörde (`testfiles/_rf_test_*`) çalışır.
-//! Testler `testfiles` içindeki özgün dosyaları kopyalayarak kullanır, özgünleri
-//! değiştirmez, ve iş bitince geçici klasörü siler.
+//! Örnek dosyalar (metin, sahte sunum, 1x1 PNG, klasör) her testte kod içinde üretilir; depoda örnek dosya
+//! tutulmaz. İş bitince geçici klasör silinir.
 
 use super::*;
 use std::path::{Path, PathBuf};
@@ -51,13 +51,10 @@ impl Drop for Sandbox {
     }
 }
 
-/// Özgün dosyayı kopyalar; kullanıcı yeniden adlandırdıysa boş bir eşdeğer oluşturur.
+/// Örnek dosyayı kod içinde üretir: `.png` küçük geçerli bir PNG (1x1), diğerleri boş (boyut ve çakışma testleri
+/// buna dayanır).
 pub(crate) fn copy_or_empty(name: &str, dst: &Path) {
-    let src = testfiles().join(name);
-    if src.exists() {
-        fs::copy(src, dst).unwrap();
-    } else if name.ends_with(".png") {
-        // PNG yoksa küçük geçerli bir PNG yaz (1x1 piksel).
+    if name.ends_with(".png") {
         const PNG: [u8; 67] = [
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1,
             8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5,
@@ -76,8 +73,9 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn testfiles_folder_exists() {
-    assert!(testfiles().is_dir(), "testfiles klasörü bulunamadı");
+fn testfiles_folder_is_created_by_the_tests() {
+    let sb = Sandbox::new("root");
+    assert!(testfiles().is_dir() && sb.root.is_dir());
 }
 
 #[test]

@@ -20,7 +20,7 @@ Windows 11 için Rust ile yazılmış dosya gezgini: egui (eframe 0.32) + Window
 | `installer/` | kurulum programı (ayrı crate) |
 | `examples/bench.rs`, `bench/` | hız ölçümü; sonuçlar `docs/BENCHMARK.md` |
 | `assets/` | simge ve exe kaynak dosyası |
-| `testfiles/` | testlerin kullandığı örnek dosyalar; testler yalnızca `testfiles/_rf_*` altında çalışır |
+| `testfiles/` | depoda yok (`.gitignore`); testler örnek dosyaları kod içinde üretir ve yalnızca `testfiles/_rf_*` altında çalışır |
 | `docs/` | kararlar, devir notları, sohbet kaydı, planlar |
 
 Bağımlılıklar: `gui` → `platform` + `engine`. `engine` ↔ `platform` iki yönlü: `engine::index` → `platform::win`; `platform::launch`/`jumplist` → `engine::fsops`. `engine::fsops` hiçbir modüle bağlı değil. `platform` yalnızca testlerde `gui` kullanır.
