@@ -199,8 +199,13 @@ impl App {
         Self::section(ui, "Animasyon");
         ui.checkbox(&mut self.settings.open_animation, "Açılışta yumuşak belirme animasyonu");
         ui.weak("Pencere açılırken kısa bir süre (yaklaşık 0,2 sn) saydamdan görünür hâle gelir.");
-        ui.checkbox(&mut self.settings.tab_slash, "Sekme kapatırken kılıç kesiği animasyonu");
-        ui.weak("Kapanan sekme çapraz bir kesikle ikiye ayrılıp dağılır (yaklaşık 0,5 sn).");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Sekme kapanışı:");
+            for fx in crate::gui::slash::CloseFx::ALL {
+                ui.radio_value(&mut self.settings.tab_close_fx, fx, fx.label());
+            }
+        });
+        ui.weak("Kapanan sekme kesilir, tırmalanır ya da yarasalara dönüşür (0,5–0,75 sn). Bazı renk temaları kendi efektini seçer.");
 
         Self::section(ui, "Başlık çubuğu");
         ui.checkbox(&mut self.settings.custom_titlebar, "Windows 11 tarzı başlık çubuğu (sekmeler başlıkta)");
@@ -688,6 +693,9 @@ impl App {
                 if resp.on_hover_text(p.name).clicked() {
                     self.settings.colors = p.colors.clone();
                     self.settings.accent = p.accent;
+                    if let Some(fx) = p.fx {
+                        self.settings.tab_close_fx = fx;
+                    }
                     // Koyu temalı paneller için arayüz denetimlerini de koyu temaya al.
                     let theme_dark = p.colors.content.map(|c| crate::gui::colors::luminance(rgb(c)) < 0.2);
                     self.settings.dark = theme_dark;

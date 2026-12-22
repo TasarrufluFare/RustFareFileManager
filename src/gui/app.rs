@@ -138,8 +138,8 @@ pub struct Settings {
     pub readability: bool,
     /// Pencere açılırken yumuşak belirme animasyonu.
     pub open_animation: bool,
-    /// Sekme kapatırken kılıç kesiği animasyonu.
-    pub tab_slash: bool,
+    /// Sekme kapanış efekti (kılıç, pençe, yarasa ya da yok).
+    pub tab_close_fx: crate::gui::slash::CloseFx,
     /// Tüm bilgisayar arama dizini (Everything benzeri) açık mı?
     pub index_enabled: bool,
     /// Dizine alınmayacak sürücüler (ör. "D:").
@@ -331,7 +331,7 @@ impl Default for Settings {
             custom_titlebar: true,
             readability: true,
             open_animation: true,
-            tab_slash: true,
+            tab_close_fx: crate::gui::slash::CloseFx::Slash,
             index_enabled: true,
             index_skip_drives: Vec::new(),
             index_excludes: Vec::new(),
@@ -1466,7 +1466,8 @@ impl App {
         if let Some(h) = self.tabs[i].search.take() {
             h.stop();
         }
-        if let Some(&rect) = self.tab_rects.get(i).filter(|_| self.settings.tab_slash) {
+        let fx = self.settings.tab_close_fx;
+        if let Some(&rect) = self.tab_rects.get(i).filter(|_| fx != crate::gui::slash::CloseFx::None) {
             let v = self.ctx.style().visuals.clone();
             self.tab_cuts.push(crate::gui::slash::TabCut {
                 rect,
@@ -1475,6 +1476,7 @@ impl App {
                 text: v.text_color(),
                 blade: v.selection.stroke.color,
                 start: std::time::Instant::now(),
+                fx,
             });
             self.ctx.request_repaint();
         }

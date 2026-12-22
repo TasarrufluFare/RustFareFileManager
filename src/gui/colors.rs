@@ -190,6 +190,8 @@ pub struct Preset {
     pub name: &'static str,
     pub accent: Option<Rgb>,
     pub colors: Colors,
+    /// Tema seçilince sekme kapanış efekti de buna geçer (`None`: değiştirme).
+    pub fx: Option<crate::gui::slash::CloseFx>,
 }
 
 pub fn presets() -> Vec<Preset> {
@@ -208,31 +210,36 @@ pub fn presets() -> Vec<Preset> {
         tint_strength: 0.35,
     };
     vec![
-        Preset { name: "Varsayılan", accent: None, colors: Colors { tint_strength: 0.35, ..Default::default() } },
+        Preset { name: "Varsayılan", accent: None, colors: Colors { tint_strength: 0.35, ..Default::default() }, fx: None },
         Preset {
             name: "Gece mavisi",
             accent: Some([100, 160, 255]),
             colors: c([255, 212, 110], [228, 234, 246], [146, 158, 186], [20, 25, 42], [30, 37, 60], [24, 30, 50], [28, 34, 56], [30, 50, 110]),
+            fx: None,
         },
         Preset {
             name: "Orman",
             accent: Some([86, 180, 110]),
             colors: c([236, 200, 110], [226, 238, 226], [150, 176, 154], [22, 36, 28], [30, 48, 37], [25, 41, 32], [28, 45, 35], [30, 90, 50]),
+            fx: None,
         },
         Preset {
             name: "Gün batımı",
             accent: Some([214, 96, 60]),
             colors: c([180, 70, 30], [60, 40, 32], [140, 110, 96], [250, 228, 212], [255, 243, 234], [252, 236, 222], [255, 248, 242], [240, 140, 90]),
+            fx: None,
         },
         Preset {
             name: "Lavanta",
             accent: Some([120, 100, 220]),
             colors: c([96, 72, 190], [44, 40, 64], [120, 114, 146], [236, 232, 250], [248, 246, 255], [241, 238, 252], [252, 251, 255], [160, 140, 240]),
+            fx: None,
         },
         Preset {
             name: "Sepya",
             accent: Some([150, 110, 60]),
             colors: c([140, 90, 30], [60, 48, 36], [130, 116, 98], [236, 226, 208], [248, 242, 230], [242, 234, 218], [251, 247, 238], [200, 170, 120]),
+            fx: None,
         },
         Preset {
             // Neon sarı vurgu, turkuaz ikincil yazı, mürekkep siyahı zemin; saydamlıkta çok koyu kızıl-mor ton
@@ -240,11 +247,27 @@ pub fn presets() -> Vec<Preset> {
             name: "Siberpunk",
             accent: Some([252, 238, 10]),
             colors: c([252, 238, 10], [232, 250, 255], [2, 215, 242], [10, 8, 16], [22, 16, 30], [16, 11, 24], [13, 10, 20], [46, 6, 30]),
+            fx: Some(crate::gui::slash::CloseFx::Slash),
+        },
+        Preset {
+            // Kurt ocağı ve gümüş kılıç havası: kömür grisi çelik zemin, altın-parşömen yazı, kan kırmızısı vurgu.
+            name: "Canavar Avcısı",
+            accent: Some([178, 34, 34]),
+            colors: c([224, 188, 112], [232, 226, 212], [168, 158, 138], [14, 14, 16], [30, 28, 28], [24, 23, 24], [20, 19, 20], [70, 14, 10]),
+            fx: Some(crate::gui::slash::CloseFx::Claw),
+        },
+        Preset {
+            // Gece yarısı şatosu: mor-siyah zemin, kan kızılı klasörler, soluk pembe-gri yazılar.
+            name: "Kızıl Vampir",
+            accent: Some([200, 24, 56]),
+            colors: c([238, 84, 104], [242, 230, 236], [190, 156, 174], [10, 4, 10], [28, 12, 24], [22, 10, 20], [16, 7, 15], [52, 0, 22]),
+            fx: Some(crate::gui::slash::CloseFx::Bats),
         },
         Preset {
             name: "Yüksek kontrast",
             accent: Some([255, 230, 0]),
             colors: c([255, 230, 0], [255, 255, 255], [200, 200, 200], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]),
+            fx: None,
         },
     ]
 }
@@ -354,6 +377,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Canavar Avcısı ve Kızıl Vampir temaları okunur ve kendi kapanış efektlerini taşır.
+    #[test]
+    fn hunter_and_vampire_presets() {
+        use crate::gui::slash::CloseFx;
+        for (name, fx) in [("Canavar Avcısı", CloseFx::Claw), ("Kızıl Vampir", CloseFx::Bats), ("Siberpunk", CloseFx::Slash)] {
+            let p = presets().into_iter().find(|p| p.name == name).unwrap_or_else(|| panic!("{name} yok"));
+            assert_eq!(p.fx, Some(fx), "{name}");
+            let c = &p.colors;
+            let tint = rgb(c.tint.unwrap());
+            for bg in [c.content, c.nav, c.title].map(|x| rgb(x.unwrap())) {
+                for b in [bg, lerp(bg, tint, c.tint_strength)] {
+                    assert!(contrast(rgb(c.folder_text.unwrap()), b) >= 4.5, "{name} klasör");
+                    assert!(contrast(rgb(c.file_text.unwrap()), b) >= 4.5, "{name} dosya");
+                    assert!(contrast(rgb(c.secondary_text.unwrap()), b) >= 3.0, "{name} ikincil");
+                }
+            }
+        }
+    }
 
     /// Siberpunk teması var ve yazıları zeminlerinde okunur (WCAG 4.5:1, ikincil yazı 3:1).
     #[test]
