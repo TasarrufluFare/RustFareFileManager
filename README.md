@@ -94,3 +94,9 @@ cargo test -- --ignored
 ## Hız
 
 Windows 11 Dosya Gezgini ile karşılaştırma için [docs/BENCHMARK.md](docs/BENCHMARK.md) dosyasına bakın.
+
+## Lisans
+
+[PolyForm Noncommercial 1.0.0](LICENSE): ticari olmayan her amaçla kullanabilir, değiştirebilir ve paylaşabilirsiniz;
+dağıtırken lisansı ve atıf satırını ("Required Notice") korumanız gerekir. **Ticari kullanım yasaktır.**
+Üçüncü taraf parçaları kendi lisanslarıyla gelir: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

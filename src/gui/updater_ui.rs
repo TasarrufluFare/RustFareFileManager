@@ -159,6 +159,18 @@ impl App {
         self.update_status_ui(ui);
         ui.add_space(10.0);
         ui.weak("Yeni sürüm yalnızca siz \"Yükle\" dediğinizde indirilir; dosyanın SHA-256 özeti GitHub'daki özetle doğrulanmadan kurulum başlatılmaz.");
+        ui.add_space(10.0);
+        // Lisans ve üçüncü taraf bildirimleri programla birlikte dağıtılır (MIT ve PolyForm bunu ister).
+        ui.collapsing("Lisans: PolyForm Noncommercial 1.0.0 (ticari olmayan kullanım)", |ui| {
+            egui::ScrollArea::vertical().max_height(260.0).id_salt("license").show(ui, |ui| {
+                ui.label(RichText::new(include_str!("../../LICENSE")).monospace().size(11.0));
+            });
+        });
+        ui.collapsing("Üçüncü taraf bildirimleri", |ui| {
+            egui::ScrollArea::vertical().max_height(260.0).id_salt("notices").show(ui, |ui| {
+                ui.label(RichText::new(include_str!("../../THIRD_PARTY_NOTICES.md")).monospace().size(11.0));
+            });
+        });
     }
 
     /// Açılış denetimi yeni sürüm bulunca çıkan soru penceresi.

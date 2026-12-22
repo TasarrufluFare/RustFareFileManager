@@ -1,5 +1,8 @@
 # Üçüncü taraf bildirimleri
 
+Gezgin Fare'nin kendi kodu PolyForm Noncommercial 1.0.0 ile lisanslıdır (`LICENSE`). Aşağıdaki parçalar kendi
+lisanslarıyla gelir; bu lisanslar Gezgin Fare lisansının ticari kullanım kısıtından etkilenmez.
+
 ## rustyfiles
 `src/platform/fastrecycle.rs`, https://github.com/gelenmedya/rustyfiles deposundaki
 `crates/rf-win/src/fastrecycle.rs` dosyasından uyarlanmıştır (Türkçe açıklamalar, Gezgin Fare'ye bağlama, yardımcıların
@@ -30,3 +33,20 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Fikir alınan projeler (kod kopyalanmadı)
+
+- **Flow Launcher** (MIT, https://github.com/Flow-Launcher/Flow.Launcher): Gezgin Ara'daki sonuç sıralaması,
+  sık seçilenleri öne alma, kısaltma eşleşmesi, sistem komutları ve web araması fikirleri. Kod Gezgin Fare için
+  Rust ile yeniden yazıldı.
+- **Arke** (AGPL-3.0, https://github.com/Koimsurai/Arke): yalnızca incelendi; kodu alınmadı.
+
+## Rust bağımlılıkları
+
+Derlenen programa giren ~240 crate'in lisansları: MIT ve/veya Apache-2.0 (büyük çoğunluk), Unicode-3.0, Zlib,
+BSD-2/3-Clause, ISC, BSL-1.0, CC0-1.0, Unlicense, 0BSD. Tam liste ve metinler her crate'in kaynağında (crates.io)
+bulunur; `cargo metadata` ile çıkarılabilir.
+
+- **option-ext** (MPL-2.0; `dirs` crate'inin bağımlılığı): değiştirilmeden kullanılır. Kaynak kodu:
+  https://crates.io/crates/option-ext
+- **egui varsayılan yazı tipleri** (`epaint_default_fonts`): Ubuntu Font Licence 1.0 ve SIL Open Font License 1.1.
