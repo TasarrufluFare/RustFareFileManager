@@ -274,6 +274,19 @@ mod tests {
         eprintln!("{:?}", fetch_latest());
     }
 
+    /// Gerçek ağ, uçtan uca (kurulum programını başlatmadan): son sürümü bulur, indirir, özeti doğrular, dosyayı siler.
+    /// Elle: `cargo test update::tests::live_download_verifies -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_download_verifies() {
+        let r = fetch_latest().expect("son sürüm");
+        let path = download_verified(&r, &|_, _| {}).expect("indirme ve özet doğrulama");
+        let len = std::fs::metadata(&path).unwrap().len();
+        eprintln!("{} {} bayt, özet doğrulandı: {}", r.version, len, path.display());
+        assert!(len > 1_000_000);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn disallowed_hosts_are_refused_before_any_request() {
         assert!(http_get("http://api.github.com/x", "*/*", &|_, _| {}).is_err(), "düz HTTP yok");
