@@ -31,7 +31,7 @@ Bağımlılıklar: `gui` → `platform` + `engine`. `engine` ↔ `platform` iki 
 - Bilinen durum (taşımadan önce de vardı):
   - `engine::index::tests::query_speed_on_one_million_names` debug derlemede hep başarısız (hız sınırı; `--release` ile denenmedi).
   - `platform::win_tests::type_names_and_icons` tüm testlerle paralel koşunca ara sıra başarısız (Shell simge çağrısı); tek başına geçer.
-  - Beklenen: 81 geçer / 1 başarısız / 6 atlanır (kararsız test tetiklenirse 80 / 2 / 6).
+  - Beklenen: 81 geçer / 1 başarısız / 7 atlanır (kararsız test tetiklenirse 80 / 2 / 7).
 
 ## Çalışma kuralları
 
