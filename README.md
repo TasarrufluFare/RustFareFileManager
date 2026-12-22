@@ -6,7 +6,7 @@ Windows 11 için Rust (egui + Windows Shell API) ile yazılmış dosya gezgini.
 
 ## Kurulum dosyası (başka bilgisayarlara kurmak için)
 
-Hazır kurulum dosyası: [`releases/GezginFare-Setup-0.1.0.exe`](releases/GezginFare-Setup-0.1.0.exe) (imzasız; Windows SmartScreen ilk çalıştırmada uyarı gösterebilir). Kendiniz üretmek için:
+Hazır kurulum dosyası: [GitHub'daki son sürüm](https://github.com/TasarrufluFare/RustFareFileManager/releases/latest) (`GezginFare-Setup-<sürüm>.exe`; Gezgin Fare 0.2.0'dan itibaren Ayarlar → Sürüm'den kendini günceller) (imzasız; Windows SmartScreen ilk çalıştırmada uyarı gösterebilir). Kendiniz üretmek için:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build_setup.ps1

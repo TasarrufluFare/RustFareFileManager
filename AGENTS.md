@@ -27,11 +27,11 @@ Bağımlılıklar: `gui` → `platform` + `engine`. `engine` ↔ `platform` iki 
 
 ## Komutlar
 
-- Derle: `cargo build` · Test: `cargo test` · Kurulum paketi: `powershell -File .\build_setup.ps1`
+- Derle: `cargo build` · Test: `cargo test` · Kurulum paketi: `powershell -File .\build_setup.ps1` · Sürüm yayımla (GitHub Release, ADR 0014): `powershell -File .\release.ps1 <sürüm>`
 - Bilinen durum (taşımadan önce de vardı):
   - `engine::index::tests::query_speed_on_one_million_names` debug derlemede hep başarısız (hız sınırı; `--release` ile denenmedi).
   - `platform::win_tests::type_names_and_icons` tüm testlerle paralel koşunca ara sıra başarısız (Shell simge çağrısı); tek başına geçer.
-  - Beklenen: 75 geçer / 1 başarısız / 5 atlanır (kararsız test tetiklenirse 74 / 2 / 5).
+  - Beklenen: 81 geçer / 1 başarısız / 6 atlanır (kararsız test tetiklenirse 80 / 2 / 6).
 
 ## Çalışma kuralları
 

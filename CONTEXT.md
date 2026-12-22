@@ -25,3 +25,4 @@ Kodda ve dokümanlarda bu adları aynen kullan. Tanım değişirse burayı ve il
 | **Kristal** | `src/gui/kristal.rs` + `UiStyle::Kristal` dalları (`views.rs`, `ui.rs`, `colors.rs`) | Geometrik arayüz: kesik köşeli kartlar, tür şekilleri, altıgen Giriş peteği, disk halkaları, HUD (ADR 0013). Etkileşim klasikle ortak. |
 | **KMode** | `kristal::kmode` | Kristal'in iki kipi (liste / kart boyutu); mevcut `ViewMode`'dan türetilir. |
 | **CloseFx / TabCut** | `src/gui/slash.rs`, `Settings::tab_close_fx` | Sekme kapanış efekti: kılıç kesiği, canavar pençesi, vampir yarasaları ya da yok; bazı renk temaları (`Preset::fx`) kendi efektini seçer. |
+| **Updater** | `src/platform/update.rs`, `src/gui/updater_ui.rs` | GitHub Releases'tan sürüm denetimi, onaylı indirme + SHA-256 doğrulama + kurulum; Ayarlar → Sürüm (ADR 0014). |

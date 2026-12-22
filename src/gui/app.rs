@@ -138,6 +138,10 @@ pub struct Settings {
     pub readability: bool,
     /// Pencere açılırken yumuşak belirme animasyonu.
     pub open_animation: bool,
+    /// Açılışta GitHub'da yeni sürüm denetle (günde en fazla bir kez).
+    pub auto_update_check: bool,
+    /// Son güncelleme denetimi (Unix saniyesi).
+    pub last_update_check: Option<i64>,
     /// Sekme kapanış efekti (kılıç, pençe, yarasa ya da yok).
     pub tab_close_fx: crate::gui::slash::CloseFx,
     /// Tüm bilgisayar arama dizini (Everything benzeri) açık mı?
@@ -332,6 +336,8 @@ impl Default for Settings {
             readability: true,
             open_animation: true,
             tab_close_fx: crate::gui::slash::CloseFx::Slash,
+            auto_update_check: true,
+            last_update_check: None,
             index_enabled: true,
             index_skip_drives: Vec::new(),
             index_excludes: Vec::new(),
@@ -780,6 +786,8 @@ pub struct App {
     /// Sekmelerin son çizildiği yerler (kapatma animasyonu için) ve süren kesikler.
     pub tab_rects: Vec<egui::Rect>,
     pub tab_cuts: Vec<crate::gui::slash::TabCut>,
+    /// Güncelleme denetimi durumu (ADR 0014).
+    pub updater: crate::gui::updater_ui::Updater,
     /// Ayarlar penceresinin en üste kaydırıldığı sekme (açılınca/sekme değişince sıfırlanır).
     pub settings_scrolled_for: Option<u8>,
     pub size_calc: HashMap<PathBuf, Arc<Mutex<Option<(u64, u64, u64)>>>>,
@@ -894,6 +902,7 @@ impl App {
             jobs_raise: false,
             tab_rects: Vec::new(),
             tab_cuts: Vec::new(),
+            updater: Default::default(),
             settings_scrolled_for: None,
             size_calc: HashMap::new(),
             calc_cancel: Arc::new(AtomicBool::new(false)),
@@ -3284,6 +3293,8 @@ impl eframe::App for App {
         self.draw_quick_look(ctx);
         self.show_search_popup(ctx);
         self.show_burst(ctx);
+        self.update_tick();
+        self.draw_update_prompt(ctx);
         if crate::gui::slash::draw(ctx, &mut self.tab_cuts) {
             ctx.request_repaint();
         }

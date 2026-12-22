@@ -13,4 +13,5 @@ pub mod search_popup;
 pub mod settings_ui;
 pub mod slash;
 pub mod ui;
+pub mod updater_ui;
 pub mod views;

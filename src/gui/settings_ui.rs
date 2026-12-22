@@ -39,7 +39,7 @@ impl App {
             .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    for (i, t) in ["Görünüm", "Renkler", "Saydamlık ve efektler", "Dosyalar ve klasörler", "Arama", "Başlangıç ve sistem"].iter().enumerate() {
+                    for (i, t) in ["Görünüm", "Renkler", "Saydamlık ve efektler", "Dosyalar ve klasörler", "Arama", "Başlangıç ve sistem", "Sürüm"].iter().enumerate() {
                         if ui.selectable_label(self.settings_tab == i as u8, *t).clicked() {
                             self.settings_tab = i as u8;
                         }
@@ -57,7 +57,8 @@ impl App {
                         2 => self.settings_effects(ui),
                         3 => self.settings_files(ui),
                         4 => self.settings_search(ui),
-                        _ => self.settings_start(ui),
+                        5 => self.settings_start(ui),
+                        _ => self.settings_version(ui),
                     }
                 });
                 ui.separator();
