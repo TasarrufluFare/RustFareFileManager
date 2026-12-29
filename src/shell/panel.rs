@@ -60,11 +60,13 @@ pub struct Panel {
     pub hidden: Option<Instant>,
     /// Windows tuşuyla açıldığı an: hemen ardından odağı kaybederse kapanmaz.
     pub keep: Option<Instant>,
+    pub flow_anchor: Option<(i32, i32)>,
+    pub switching: Option<Instant>,
 }
 
 impl Panel {
     pub fn new(hwnd: HWND, canvas: Canvas) -> Self {
-        Self { hwnd, canvas, items: Vec::new(), mouse: None, scroll: 0.0, at: 0.0, max: 0.0, open: 0.0, entrance: (0.0, 0.0), zoom: HashMap::new(), visible: false, hidden: None, keep: None }
+        Self { hwnd, canvas, items: Vec::new(), mouse: None, scroll: 0.0, at: 0.0, max: 0.0, open: 0.0, entrance: (0.0, 0.0), zoom: HashMap::new(), visible: false, hidden: None, keep: None, flow_anchor: None, switching: None }
     }
 
     pub fn hit(&self, p: (f32, f32)) -> Option<Hit> {
@@ -99,6 +101,11 @@ impl Panel {
         self.zoom.clear();
     }
 
+    /// Direct3D açılışında panelin tam boyutlu görüntüsünü hazırlar.
+    pub fn finish_entrance(&mut self) {
+        self.open = 1.0;
+    }
+
     pub fn enter_from(&mut self, dock: RECT, popup: RECT, vertical: bool) {
         let distance = 22.0;
         self.entrance = if vertical {
@@ -119,6 +126,12 @@ impl Panel {
 
     pub fn hide(&mut self) {
         if std::mem::take(&mut self.visible) {
+            if let Some(anchor) = self.flow_anchor {
+                if !super::search_flow::opening(self.hwnd.0 as isize) && win::animations_on() {
+                    super::search_flow::play(self.hwnd.0 as isize, anchor, false);
+                }
+            }
+            super::search_flow::cancel_opening(self.hwnd.0 as isize);
             self.hidden = Some(Instant::now());
             let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
         }

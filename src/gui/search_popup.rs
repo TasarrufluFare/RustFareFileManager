@@ -29,8 +29,8 @@ const TITLE: &str = "Gezgin Fare Arama";
 /// Pencere boyutu (nokta).
 pub const SIZE: Vec2 = vec2(760.0, 560.0);
 /// Satır yüksekliği ve satırdaki simge boyutu (nokta).
-const ROW_H: f32 = 34.0;
-const ICON: f32 = 20.0;
+const ROW_H: f32 = 44.0;
+const ICON: f32 = 22.0;
 /// Yazarken gösterilen en fazla uygulama sayısı.
 const APP_MATCHES: usize = 6;
 /// Boş durumda gösterilen son kullanılan öğe sayısı.
@@ -194,10 +194,13 @@ fn request_icon(p: &Path) {
 #[derive(Default)]
 pub struct SearchPopup {
     open: bool,
+    close_requested: bool,
     text: String,
     handle: Option<SearchHandle>,
     sel: usize,
     pos: Pos2,
+    /// Büyütecin ekran koordinatı (egui noktaları).
+    pub(super) anchor: Option<Pos2>,
     /// Pencere en az bir kez odak aldı mı (odak kaybında kapanmak için).
     focused_once: bool,
     /// Çizilen kare sayısı: ilk karelerde odak bilgisi ana pencereden gelir ve güvenilmez.
@@ -320,17 +323,30 @@ impl Lists {
 }
 
 impl App {
+    /// Görev çubuğu düğmesi açık aramayı kapatır, kapalı aramayı açar.
+    pub fn toggle_search_popup(&mut self) {
+        if self.search_popup.open {
+            self.search_popup.close_requested = true;
+            self.ctx.request_repaint();
+        } else {
+            self.open_search_popup(String::new());
+        }
+    }
+
     /// Dock isteğinde kullanılan dikdörtgen fiziksel ekran pikselidir.
     pub fn open_search_at_dock(&mut self, anchor: &str) {
+        if self.search_popup.open {
+            self.toggle_search_popup();
+            return;
+        }
         let values: Vec<i32> = anchor.split(',').filter_map(|part| part.parse().ok()).collect();
-        let [left, top, right, bottom, edge] = values.as_slice() else {
+        let [left, top, right, bottom, edge, rest @ ..] = values.as_slice() else {
             self.open_search_popup(String::new());
             return;
         };
         let scale = self.ctx.native_pixels_per_point().unwrap_or(1.0);
         let work = win::work_area_at_cursor().map(|v| v as f32 / scale);
         let bounds = [*left as f32 / scale, *top as f32 / scale, *right as f32 / scale, *bottom as f32 / scale];
-        self.open_search_popup(String::new());
         let x = match edge {
             0 => bounds[2] + 10.0,
             1 => bounds[0] - SIZE.x - 10.0,
@@ -341,12 +357,24 @@ impl App {
             2 => bounds[3] + 10.0,
             _ => bounds[1] - SIZE.y - 10.0,
         };
+        let (ax, ay) = match rest {
+            [ax, ay] => (*ax as f32 / scale, *ay as f32 / scale),
+            _ => ((*left + *right) as f32 / (2.0 * scale), (*top + *bottom) as f32 / (2.0 * scale)),
+        };
+        self.open_search_popup_with_anchor(String::new(), Some(pos2(ax, ay)));
         self.search_popup.pos = pos2(x.clamp(work[0], (work[2] - SIZE.x).max(work[0])), y.clamp(work[1], (work[3] - SIZE.y).max(work[1])));
         self.ctx.request_repaint();
     }
 
     /// Arama penceresini `text` ile açar (Windows aramasına yazılmış metin; boş olabilir).
     pub fn open_search_popup(&mut self, text: String) {
+        self.open_search_popup_with_anchor(text, None);
+    }
+
+    fn open_search_popup_with_anchor(&mut self, text: String, anchor: Option<Pos2>) {
+        if self.settings.search_liquid_flow || self.settings.search_open_flow {
+            crate::shell::search_flow::prewarm();
+        }
         let _ = ROOT.set(self.ctx.clone());
         let scale = self.ctx.native_pixels_per_point().unwrap_or(1.0);
         let w = win::work_area_at_cursor().map(|v| v as f32 / scale);
@@ -359,12 +387,23 @@ impl App {
             return;
         }
         p.open = true;
+        p.close_requested = false;
         p.text = text;
         p.pos = popup_pos(w, SIZE, self.settings.search_popup_top);
         p.focused_once = false;
         p.frames = 0;
         p.styled = false;
         p.opened_at = Some(Instant::now());
+        p.anchor = anchor.or_else(|| win::search_button_center().or_else(|| {
+            // UI Automation düğmeyi bulamazsa görev çubuğundaki tıklama konumunu kullan.
+            win::cursor_position().filter(|&(x, y)| {
+                (x as f32) < w[0] * scale || (x as f32) >= w[2] * scale
+                    || (y as f32) < w[1] * scale || (y as f32) >= w[3] * scale
+            })
+        }).map(|(x, y)| pos2(x as f32 / scale, y as f32 / scale)));
+        if p.anchor.is_none() {
+            p.anchor = Some(pos2((w[0] + w[2]) * 0.5, w[3] + 8.0));
+        }
         p.unfocused_fg = None;
         p.cache = None;
         restart(p, &self.ctx);
@@ -483,6 +522,7 @@ impl App {
             .with_position(p.pos)
             // İlk kare çizilene kadar siyah görünmesin; arka plan efekti de saydam yüzey ister.
             .with_transparent(true)
+            .with_visible(p.styled)
             .with_active(true);
         let mut action = None;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("rf-search-popup"), builder, |ctx, _| {
@@ -490,18 +530,48 @@ impl App {
                 let h = win::find_own_window(TITLE);
                 if h != 0 {
                     win::style_popup_window(h, backdrop.dwm_value(), dark);
+                    win::round_popup_window(h, look.radius);
                     p.styled = true;
+                    ctx.request_repaint();
+                    let start = crate::shell::search_flow::visible_window(crate::shell::search_flow::START_TITLE);
+                    let morphed = win::animations_on() && start != 0 && crate::shell::search_flow::morph(start, h);
+                    if !morphed && self.settings.search_open_flow && win::animations_on() && crate::shell::search_flow::can_open() {
+                        if let (Some(anchor), Some([left, top, right, bottom])) = (p.anchor, win::window_rect(h)) {
+                            let local = anchor - p.pos;
+                            let point = (
+                                left + (local.x / SIZE.x * (right - left) as f32) as i32,
+                                top + (local.y / SIZE.y * (bottom - top) as f32) as i32,
+                            );
+                            crate::shell::search_flow::play(h, point, true);
+                        }
+                    }
                 }
             }
             action = ui(p, ctx, &root, &look, lists, &pinned);
         });
         let Some(action) = action else { return };
         if !matches!(action, Action::TogglePin(_)) {
+            crate::shell::search_flow::cancel_opening(win::find_own_window(TITLE));
+        }
+        if !matches!(action, Action::TogglePin(_)) && crate::shell::search_flow::visible_window(crate::shell::search_flow::SEARCH_TITLE) != 0 {
             // Pencere hâlâ ekranda: görüntüsünü al, kapanırken saçılsın.
             let h = win::find_own_window(TITLE);
             if h != 0 {
                 let pos = self.search_popup.pos;
-                self.start_burst(h, Rect::from_min_size(pos, SIZE));
+                if self.settings.search_liquid_flow && win::animations_on() {
+                    if let Some(anchor) = self.search_popup.anchor {
+                        if let Some([left, top, right, bottom]) = win::window_rect(h) {
+                            let local = anchor - pos;
+                            let point = (
+                                left + (local.x / SIZE.x * (right - left) as f32) as i32,
+                                top + (local.y / SIZE.y * (bottom - top) as f32) as i32,
+                            );
+                            crate::shell::search_flow::play(h, point, false);
+                        }
+                    }
+                } else {
+                    self.start_burst(h, Rect::from_min_size(pos, SIZE));
+                }
             }
         }
         match action {
@@ -615,14 +685,14 @@ fn glow(painter: &egui::Painter, rect: Rect, radius: u8, color: Color32, strengt
 fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, pin: Pin, action: &mut Option<Action>) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), egui::Sense::click());
     let selected = idx == p.sel;
-    let cr = CornerRadius::same(look.radius);
+    let cr = CornerRadius::same(look.radius.min(12));
     if selected {
         ui.painter().rect_filled(rect, cr, look.accent.gamma_multiply(0.22));
-        glow(ui.painter(), rect, look.radius, look.accent, look.neon, false);
+        ui.painter().rect_filled(Rect::from_center_size(pos2(rect.left() + 3.0, rect.center().y), vec2(3.0, 18.0)), CornerRadius::same(2), look.accent);
     } else if r.hovered() {
         ui.painter().rect_filled(rect, cr, ui.visuals().widgets.hovered.weak_bg_fill);
     }
-    let icon_rect = Rect::from_center_size(pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + 12.0 + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
     if let Some(t) = icon(&mut p.tex, ui.ctx(), &item.target) {
         ui.painter().image(t.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     } else if item.kind == Kind::Cmd {
@@ -632,16 +702,16 @@ fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &L
     let text_x = icon_rect.right() + 10.0;
     let color = ui.visuals().text_color();
     let name = ui.painter().layout_no_wrap(item.name.clone(), egui::FontId::proportional(14.0), color);
-    let name_w = name.size().x;
     let name_h = name.size().y;
-    ui.painter().with_clip_rect(rect).galley(pos2(text_x, rect.center().y - name_h / 2.0), name, color);
+    let name_y = if item.sub.is_empty() { rect.center().y - name_h / 2.0 } else { rect.top() + 5.0 };
+    ui.painter().with_clip_rect(rect).galley(pos2(text_x, name_y), name, color);
     if !item.sub.is_empty() {
         let weak = ui.visuals().weak_text_color();
         let sub = ui.painter().layout_no_wrap(item.sub.clone(), egui::FontId::proportional(12.0), weak);
-        let x = text_x + name_w + 12.0;
+        let x = text_x;
         if x < rect.right() - 20.0 {
             let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(rect.right() - 8.0, rect.bottom()));
-            let y = rect.center().y - sub.size().y / 2.0;
+            let y = name_y + name_h + 1.0;
             ui.painter().with_clip_rect(clip).galley(pos2(x, y), sub, weak);
         }
     }
@@ -687,9 +757,9 @@ fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new(text).strong());
-    ui.add_space(2.0);
+    ui.add_space(10.0);
+    ui.label(egui::RichText::new(text.to_uppercase()).size(11.0).strong().color(ui.visuals().weak_text_color()));
+    ui.add_space(5.0);
 }
 
 /// Açılıştan sonra odak kaybının sayılmadığı süre: düğmeye basınca odak bir an başka pencerede kalabilir;
@@ -699,7 +769,7 @@ const FOCUS_GRACE: Duration = Duration::from_millis(800);
 fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Look, lists: &Lists, pinned: &HashMap<PathBuf, Pin>) -> Option<Action> {
     // Kapanma kararı verilse de bu kare tam çizilir: kapanış animasyonu ekrandaki görüntüyü kullanır,
     // boş kare gösterilirse pikseller siyah çıkar. Karar en sonda döndürülür.
-    let mut early: Option<Action> = None;
+    let mut early = if p.close_requested { Some(Action::Close) } else { None };
     p.frames += 1;
     let age = p.opened_at.map_or(Duration::ZERO, |t| t.elapsed());
     // Açıkken girdi gecikmeden işlensin (tepsideyken çizim döngüsü kendiliğinden uyanmaz).
@@ -707,8 +777,13 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
     // Odak doğrudan Windows'tan okunur: egui'nin ikinci pencere için bildirdiği odak güvenilir değil
     // (ADR 0006: her açılış 2 sn sonra kapanıyordu).
     let me = win::find_own_window(TITLE);
+    if p.styled && me != 0 && !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(windows::Win32::Foundation::HWND(me as *mut _)) }.as_bool() && !crate::shell::search_flow::opening(me) {
+        return Some(Action::Close);
+    }
     let fg = win::foreground_window();
-    if me != 0 && fg == me {
+    if crate::shell::search_flow::opening(me) {
+        ctx.request_repaint_after(Duration::from_millis(16));
+    } else if me != 0 && fg == me {
         if age >= FOCUS_GRACE {
             p.focused_once = true;
         }
@@ -766,27 +841,39 @@ fn ui(p: &mut SearchPopup, ctx: &egui::Context, root: &egui::Context, look: &Loo
         }
     }
     let mut action = None;
-    let frame = egui::Frame::new().fill(look.fill).corner_radius(CornerRadius::same(look.radius)).inner_margin(14.0);
+    let frame = egui::Frame::new().fill(look.fill).corner_radius(CornerRadius::same(look.radius)).inner_margin(20.0);
     egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
         glow(ui.painter(), ctx.screen_rect(), look.radius, look.accent, look.neon * 0.8, false);
-        // Arama kutusu
-        let box_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 38.0));
-        ui.painter().rect_filled(box_rect, CornerRadius::same(look.radius), ui.visuals().extreme_bg_color.gamma_multiply(0.85));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Gezgin Ara").size(21.0).strong());
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("DOSYA GEZGİNİ").size(10.0).strong().color(look.accent));
+        });
+        ui.add_space(10.0);
+        // Arama alanı ve büyüteç simgesi
+        let box_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 48.0));
+        let radius = CornerRadius::same(look.radius.min(16));
+        ui.painter().rect_filled(box_rect, radius, ui.visuals().extreme_bg_color);
+        let center = pos2(box_rect.left() + 22.0, box_rect.center().y - 2.0);
+        ui.painter().circle_stroke(center, 6.5, Stroke::new(2.0_f32, look.accent));
+        ui.painter().line_segment([center + vec2(5.0, 5.0), center + vec2(10.0, 10.0)], Stroke::new(2.0_f32, look.accent));
         let edit = egui::TextEdit::singleline(&mut p.text)
             .hint_text("Uygulama, dosya ya da klasör ara…")
-            .font(egui::FontId::proportional(16.0))
-            .margin(vec2(12.0, 9.0))
+            .font(egui::FontId::proportional(17.0))
+            .margin(vec2(44.0, 13.0))
             .desired_width(f32::INFINITY)
             .frame(false);
         let er = ui.add(edit);
-        glow(ui.painter(), box_rect, look.radius, look.accent, look.neon, true);
+        ui.painter().rect_stroke(box_rect, radius, Stroke::new(1.0_f32, look.accent.gamma_multiply(0.65)), StrokeKind::Inside);
         if !er.has_focus() && !p.focused_once {
             er.request_focus();
         }
         if er.changed() {
             restart(p, root);
         }
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+        let y = ui.cursor().min.y;
+        ui.painter().line_segment([pos2(box_rect.left(), y), pos2(box_rect.right(), y)], Stroke::new(1.0_f32, look.accent.gamma_multiply(0.22)));
         let np = lists.pins.len();
         let na = lists.apps.len();
         let pin_of = |t: &Path| pinned.get(t).copied().unwrap_or(Pin::No);

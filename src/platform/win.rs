@@ -2418,6 +2418,53 @@ pub fn work_area_at_cursor() -> [i32; 4] {
     }
 }
 
+/// Görev çubuğundaki Gezgin Ara düğmesinin ekran koordinatı (fiziksel piksel).
+/// UI Automation çağrısı ayrı iş parçacığında yapılır, böylece Explorer beklerse arama arayüzü kilitlenmez.
+pub fn search_button_center() -> Option<(i32, i32)> {
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+        use windows::Win32::System::Variant::VARIANT;
+        use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_NamePropertyId};
+        unsafe {
+            let initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let result = (|| -> windows::core::Result<Option<(i32, i32)>> {
+                let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+                for class in [windows::core::w!("Shell_TrayWnd"), windows::core::w!("Shell_SecondaryTrayWnd")] {
+                    let mut previous = HWND::default();
+                    loop {
+                        let Ok(h) = FindWindowExW(None, Some(previous), class, PCWSTR::null()) else { break };
+                        if h.0.is_null() { break; }
+                        previous = h;
+                        let Ok(root) = automation.ElementFromHandle(h) else { continue };
+                        for name in ["Gezgin Ara", "Gezgin Fare ile ara"] {
+                            let condition = automation.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(name))?;
+                            if let Ok(button) = root.FindFirst(TreeScope_Descendants, &condition) {
+                                if let Ok(r) = button.CurrentBoundingRectangle() {
+                                    if r.right > r.left && r.bottom > r.top {
+                                        return Ok(Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(None)
+            })().ok().flatten();
+            if initialized { CoUninitialize(); }
+            let _ = tx.send(result);
+        }
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(300)).ok().flatten()
+}
+
+pub fn cursor_position() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    unsafe { GetCursorPos(&mut p) }.ok()?;
+    Some((p.x, p.y))
+}
+
 /// Arama penceresi gibi ikincil, çerçevesiz bir pencereye Windows 11 görünümü verir: yuvarlak köşe,
 /// koyu/açık tema ve ana pencereyle aynı arka plan efekti (`kind`: DWMWA_SYSTEMBACKDROP_TYPE değeri;
 /// 1 = yok, 2 = Mika, 3 = Akrilik, 4 = Mika Alt).
@@ -2442,6 +2489,32 @@ pub fn style_popup_window(hwnd: isize, kind: i32, dark: bool) {
             let _ = DwmExtendFrameIntoClientArea(h, &m);
             let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as *const c_void, 4);
         }
+    }
+}
+
+/// Çerçevesiz arama penceresinin dış köşelerini fiziksel pencere bölgesine uygular.
+/// DWM'nin sabit köşe tercihi egui'nin ayarlanabilir yarıçapını karşılamaz.
+pub fn round_popup_window(hwnd: isize, radius: u8) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR};
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    let h = HWND(hwnd as *mut c_void);
+    let Some([l, t, r, b]) = window_rect(hwnd) else { return };
+    unsafe {
+        // Çerçeveyi arayüz çiziyor. DWM'nin odak rengi üst kenarda görünmesin.
+        let no_border = 0xffff_fffeu32; // DWMWA_COLOR_NONE
+        let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&no_border as *const u32).cast(), 4);
+        if radius == 0 {
+            let _ = SetWindowRgn(h, None, true);
+            return;
+        }
+        let dpi = GetDpiForWindow(h).max(96) as f32 / 96.0;
+        let diameter = (radius as f32 * 2.0 * dpi).round() as i32;
+        let region = CreateRoundRectRgn(0, 0, r - l + 1, b - t + 1, diameter, diameter);
+        if !region.0.is_null() && SetWindowRgn(h, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+        // Başarılı SetWindowRgn çağrısından sonra bölgenin sahibi Windows'tur.
     }
 }
 

@@ -20,6 +20,7 @@ mod start;
 mod sys;
 mod flow;
 mod mesh;
+pub(crate) mod search_flow;
 mod tray;
 pub mod widgets;
 
@@ -648,6 +649,7 @@ fn start(cfg: &Config, parent: u32) -> windows::core::Result<()> {
                 windows::core::Result::Ok(Panel::new(h, Canvas::new(&gfx, h)?))
             };
             let start = Start::new(panel()?);
+            let _ = SetWindowTextW(start.panel.hwnd, search_flow::START_TITLE);
             start.load(b.hwnd, WM_APPS);
             let icons = Icons::start(b.hwnd, WM_ICONS, bar::icon_source(36.0 * scale(b.hwnd)));
             menus = Some(Menus { start, center: Center::new(panel()?), pop: Pop::new(panel()?), player: Pop::new(panel()?), icons, notes: notes::Watch::start(b.hwnd, WM_NOTES), seen: None, toasted: 0, back: HWND::default() });
@@ -1151,6 +1153,8 @@ impl Shell {
             }
             // Başka yere tıklanınca kapan.
             // Windows Başlat kapanınca Windows odağı az sonra eski pencereye verir: geri al.
+            WM_SHOWWINDOW if wp.0 == 0 && is_start => { panel.visible = false; }
+            WM_ACTIVATE if wp.0 & 0xFFFF == 0 && (search_flow::opening(h.0 as isize) || (is_start && (panel.switching.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || search_flow::visible_window(search_flow::SEARCH_TITLE) != 0))) => {}
             WM_ACTIVATE if wp.0 & 0xFFFF == 0 && panel.keep.take().is_some_and(|t| t.elapsed().as_millis() < 300) => {
                 let _ = unsafe { PostMessageW(Some(h), WM_FRONT, WPARAM(0), LPARAM(0)) };
             }
@@ -1252,6 +1256,12 @@ impl Shell {
         let (w, h) = ((w * k) as i32, (h * k) as i32);
         let start = what == Open::Start;
         let button = b.rect_of(if start { Hit::Start } else { Hit::Clock });
+        if start {
+            m.start.panel.flow_anchor = button.map(|button| (
+                r.left + ((button.x + button.w * 0.5) * k) as i32,
+                r.top + ((button.y + button.h * 0.5) * k) as i32,
+            ));
+        }
         let x = if start {
             button.map_or(r.left + (r.right - r.left - w) / 2, |b| r.left + ((b.x + b.w / 2.0) * k) as i32 - w / 2)
         } else { r.right - w - gap };
@@ -1858,13 +1868,52 @@ fn toast(bar: HWND, title: String, body: String) {
 }
 
 fn toggle(what: Open) {
+    if what == Open::Start {
+        search_flow::prewarm();
+    }
     // Pencere işlemleri durum kilidi bırakıldıktan sonra: diğer panelin kapanma iletisi işlenebilsin.
     let r = SHELL.with(|s| s.borrow_mut().as_mut().and_then(|s| s.toggle_panel(what)));
     if let Some((h, r)) = r {
-        let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_SHOWWINDOW | SWP_NOACTIVATE) };
+        let search = if what == Open::Start { search_flow::visible_window(search_flow::SEARCH_TITLE) } else { 0 };
+        if search != 0 && win::animations_on() {
+            let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE) };
+            SHELL.with(|s| {
+                if let Some(panel) = s.borrow_mut().as_mut().and_then(|s| s.menus.as_mut()).map(|m| &mut m.start.panel) { panel.finish_entrance(); }
+            });
+            redraw(h);
+            if search_flow::morph(search, h.0 as isize) { return; }
+        }
+        let gpu_open = what == Open::Start && win::animations_on() && search_flow::can_open();
+        let flags = SWP_NOACTIVATE | if gpu_open { Default::default() } else { SWP_SHOWWINDOW };
+        let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, flags) };
+        if gpu_open {
+            SHELL.with(|s| {
+                if let Some(panel) = s.borrow_mut().as_mut().and_then(|s| s.menus.as_mut()).map(|m| &mut m.start.panel) {
+                    panel.finish_entrance();
+                    panel.keep = Some(Instant::now());
+                }
+            });
+            if !start_button_anchor().is_some_and(|anchor| search_flow::play(h.0 as isize, anchor, true)) {
+                unsafe { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
+            }
+        }
         front(h);
         redraw(h);
     }
+}
+
+fn start_button_anchor() -> Option<(i32, i32)> {
+    SHELL.with(|s| {
+        let state = s.borrow();
+        let bar = state.as_ref()?.bar.as_ref()?;
+        let button = bar.rect_of(Hit::Start)?;
+        let bounds = floating::bounds(bar.hwnd)?;
+        let k = scale(bar.hwnd);
+        Some((
+            bounds.left + ((button.x + button.w * 0.5) * k) as i32,
+            bounds.top + ((button.y + button.h * 0.5) * k) as i32,
+        ))
+    })
 }
 
 fn toggle_player(toggle: bool) {
@@ -1949,6 +1998,11 @@ fn run_act(h: HWND, a: Act) {
                 }
             }),
             Act::Search => {
+                SHELL.with(|s| {
+                    if let Some(m) = s.borrow_mut().as_mut().and_then(|s| s.menus.as_mut()) {
+                        if m.start.panel.visible { m.start.panel.switching = Some(Instant::now()); }
+                    }
+                });
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let request = SHELL.with(|s| {
                     let state = s.borrow();
@@ -1958,7 +2012,9 @@ fn run_act(h: HWND, a: Act) {
                         Placement::Left => 0, Placement::Right => 1,
                         Placement::Top => 2, Placement::Bottom | Placement::Free => 3,
                     };
-                    Some(format!("{}:{},{},{},{},{}", win::SEARCH_REQUEST, bounds.left, bounds.top, bounds.right, bounds.bottom, edge))
+                    let mut p = POINT::default();
+                    let _ = GetCursorPos(&mut p);
+                    Some(format!("{}:{},{},{},{},{},{},{}", win::SEARCH_REQUEST, bounds.left, bounds.top, bounds.right, bounds.bottom, edge, p.x, p.y))
                 }).unwrap_or_else(|| win::SEARCH_REQUEST.to_string());
                 std::thread::spawn(move || win::forward_to_running(&request));
             }

@@ -126,6 +126,19 @@ fn mesh(win: &RECT, icon: &RECT, side: Side, t: f32) -> Vec<[f32; 4]> {
     rows.into_iter().enumerate().flat_map(|(i, r)| [point(i, r, 0.0), point(i, r, 1.0)]).collect()
 }
 
+pub(super) fn search_vertices(win: &RECT, icon: &RECT, t: f32) -> Vec<[f32; 4]> {
+    let dx = (icon.left + icon.right - win.left - win.right) as f32 / (win.right - win.left).max(1) as f32;
+    let dy = (icon.top + icon.bottom - win.top - win.bottom) as f32 / (win.bottom - win.top).max(1) as f32;
+    let side = if dx.abs() > dy.abs() {
+        if dx < 0.0 { Side::Left } else { Side::Right }
+    } else if dy < 0.0 {
+        Side::Top
+    } else {
+        Side::Bottom
+    };
+    mesh(win, icon, side, t)
+}
+
 fn opacity(t: f32) -> f32 {
     (1.0 - (t - 0.88) / 0.12).clamp(0.0, 1.0)
 }

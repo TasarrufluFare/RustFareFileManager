@@ -186,6 +186,10 @@ pub struct Settings {
     pub search_corner_radius: u8,
     /// Arama penceresi kapanırken pikselleri saçılan patlama animasyonu (ADR 0006).
     pub search_close_burst: bool,
+    /// Arama penceresi kapanırken görüntüyü büyüteç yönüne akıtır.
+    pub search_liquid_flow: bool,
+    /// Arama penceresi açılırken büyüteçten sıvı akışıyla genişler.
+    pub search_open_flow: bool,
     /// Dosya açma pencerelerinin yerine Gezgin Fare'nin seçim kipini kullan (ADR 0041).
     pub dialog_pick: bool,
     /// Dosya seçiciyle en son gönderilen dosya ya da klasör: seçici bulunduğu klasörde açılır.
@@ -377,6 +381,8 @@ impl Default for Settings {
             search_neon_strength: 0.6,
             search_corner_radius: 12,
             search_close_burst: true,
+            search_liquid_flow: false,
+            search_open_flow: true,
             dialog_pick: false,
             last_pick: None,
             window_rect: None,
@@ -3184,7 +3190,7 @@ impl App {
                 continue;
             }
             if p == win::SEARCH_REQUEST {
-                self.open_search_popup(String::new());
+                self.toggle_search_popup();
                 continue;
             }
             if let Some(anchor) = p.strip_prefix(&format!("{}:", win::SEARCH_REQUEST)) {

@@ -13,8 +13,9 @@ use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Vec2, ViewportBuilder,
 use crate::gui::app::App;
 use crate::platform::win;
 
-/// Animasyon süresi (saniye).
+/// Patlama süresi (saniye).
 const DURATION: f32 = 0.5;
+
 /// Parçacıkların pencere dışına dağılabileceği pay (nokta).
 const MARGIN: f32 = 120.0;
 /// Pencere ızgarası: her hücre bir parçacık.
@@ -40,6 +41,7 @@ pub struct Burst {
     size: Vec2,
     /// Katman saydamlığı ayarlanıp pencere gösterildi mi (önce gizli oluşturulur: ilk kare siyah görünmesin).
     shown: bool,
+
 }
 
 /// Basit sözde rastgele sayı (xorshift): animasyon için yeterli, bağımlılık gerektirmez.
@@ -87,14 +89,15 @@ impl Burst {
     }
 
     fn done(&self) -> bool {
-        self.started.elapsed().as_secs_f32() >= DURATION
+        let duration = DURATION;
+        self.started.elapsed().as_secs_f32() >= duration
     }
 }
 
 impl App {
     /// Kapanan arama penceresinin pikselleriyle patlamayı başlatır (ayar kapalıysa ya da görüntü alınamazsa hiçbir şey yapmaz).
     pub fn start_burst(&mut self, hwnd: isize, rect_points: Rect) {
-        if !self.settings.search_close_burst || !win::animations_on() {
+        if !(self.settings.search_close_burst || self.settings.search_liquid_flow) || !win::animations_on() {
             return;
         }
         let Some(r) = win::window_rect(hwnd) else { return };

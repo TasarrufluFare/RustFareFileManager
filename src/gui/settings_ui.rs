@@ -627,7 +627,20 @@ impl App {
                 ui.add_enabled(self.settings.search_neon, egui::Slider::new(&mut self.settings.search_neon_strength, 0.1..=1.0).text("yoğunluk").show_value(false));
             });
             ui.add(egui::Slider::new(&mut self.settings.search_corner_radius, 0..=24).text("Köşe yuvarlaklığı (px)"));
-            ui.checkbox(&mut self.settings.search_close_burst, "Kapanırken patlama animasyonu (pikseller ekrana saçılır)");
+            ui.label("Açılma animasyonu:");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.settings.search_open_flow, false, "Yok");
+                ui.radio_value(&mut self.settings.search_open_flow, true, "Sıvı akışı");
+            });
+            ui.label("Kapanış animasyonu:");
+            let mut mode = if self.settings.search_liquid_flow { 2 } else if self.settings.search_close_burst { 1 } else { 0 };
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut mode, 0, "Yok");
+                ui.radio_value(&mut mode, 1, "Patlama");
+                ui.radio_value(&mut mode, 2, "Sıvı akışı");
+            });
+            self.settings.search_close_burst = mode == 1;
+            self.settings.search_liquid_flow = mode == 2;
         });
 
         Self::section(ui, "Görev çubuğu");
