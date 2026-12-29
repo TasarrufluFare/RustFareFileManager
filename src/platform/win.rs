@@ -58,6 +58,41 @@ pub fn main_hwnd_pub() -> HWND {
     main_hwnd()
 }
 
+/// Windows'ta "animasyon efektleri" açık mı?
+pub fn animations_on() -> bool {
+    crate::platform::tune::anim(crate::platform::tune::Anim::Controls)
+}
+
+/// 0: okunmadı, 1: açık, 2: koyu
+static SYSTEM_DARK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn read_system_dark() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let (mut light, mut len) = (1u32, 4u32);
+    let _ = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            windows::core::w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut light as *mut _ as *mut _),
+            Some(&mut len),
+        )
+    };
+    SYSTEM_DARK.store(if light == 0 { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    light == 0
+}
+
+/// Windows uygulama modu koyu mu? `egui::Context::system_theme` kullanılamaz: pencereye tema
+/// dayatılınca (açık/koyu seçilince) winit değişikliği bildirmez. Değer WM_SETTINGCHANGE ile tazelenir.
+pub fn system_dark() -> bool {
+    match SYSTEM_DARK.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => read_system_dark(),
+        v => v == 2,
+    }
+}
+
 pub fn wake_pub() {
     wake();
 }
@@ -108,7 +143,8 @@ fn shell_execute(file: &Path, verb: Option<&str>, params: Option<&str>, dir: Opt
     let wdir = dir.map(|d| wide(d.as_os_str()));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_ASYNCOK,
+        // `--open` kopyası hemen kapanır: iş bitmeden dönülmesin.
+        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
         hwnd: main_hwnd(),
         lpVerb: wverb.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         lpFile: PCWSTR(wfile.as_ptr()),
@@ -124,9 +160,53 @@ fn shell_execute(file: &Path, verb: Option<&str>, params: Option<&str>, dir: Opt
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.message().to_string())
 }
 
-/// Dosyayı varsayılan uygulamayla açar.
+/// `--open` seçeneği: açar ve Windows hata kodunu döndürür (0: tamam).
+pub fn open_here(path: &Path) -> i32 {
+    // Önce düz açma: `INVOKEIDLIST` yeni süreçte bütün sağ tık menüsü eklentilerini yükler (~300 ms).
+    let (file, dir) = (wide(path.as_os_str()), path.parent().map(|d| wide(d.as_os_str())));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    if unsafe { ShellExecuteExW(&mut info) }.is_ok() {
+        return 0;
+    }
+    // UAC penceresinde "Hayır" denmişse yeniden sorma.
+    if unsafe { GetLastError() } == ERROR_CANCELLED {
+        return ERROR_CANCELLED.0 as i32;
+    }
+    match shell_execute(path, None, None, path.parent()) {
+        Ok(()) => 0,
+        Err(_) => unsafe { GetLastError() }.0.max(1) as i32,
+    }
+}
+
+/// Dosyayı varsayılan uygulamayla açar. Windows, başlatılan programı başlatanın alt süreci sayar ve Görev Yöneticisi'nde
+/// onun altında gösterir; bu yüzden işi hemen kapanan ikinci bir kopyamız yapar (ADR 0020).
 pub fn open(path: &Path) -> Result<(), String> {
-    shell_execute(path, None, None, path.parent())
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    let Ok(mut c) = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--open").arg(path).spawn()) else {
+        return shell_execute(path, None, None, path.parent());
+    };
+    let t = std::time::Instant::now();
+    // Uzun süren açılışta (UAC onayı, ağ) arayüz beklemez; hata yalnızca hemen gelirse bildirilir.
+    while t.elapsed().as_millis() < 1500 {
+        match c.try_wait() {
+            Ok(Some(s)) => {
+                return match s.code().unwrap_or(0) {
+                    0 => Ok(()),
+                    e => Err(windows::core::Error::from_hresult(windows::core::HRESULT::from_win32(e as u32)).message()),
+                }
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(_) => break,
+        }
+    }
+    Ok(())
 }
 
 pub fn open_verb(path: &Path, verb: &str) -> Result<(), String> {
@@ -139,6 +219,11 @@ pub fn open_with(path: &Path) -> Result<(), String> {
 
 pub fn run_as_admin(path: &Path) -> Result<(), String> {
     shell_execute(path, Some("runas"), None, path.parent())
+}
+
+/// Yönetici onayıyla (UAC) çalıştırır.
+pub fn launch_as_admin(exe: &Path, args: &str) -> Result<(), String> {
+    shell_execute(exe, Some("runas"), Some(args), None)
 }
 
 pub fn launch(exe: &str, args: &str, dir: Option<&Path>) -> Result<(), String> {
@@ -479,7 +564,7 @@ pub fn ext_icon(ext: &str, is_dir: bool, large: bool) -> Option<(usize, usize, V
     }
 }
 
-unsafe fn hicon_to_rgba(icon: HICON) -> Option<(usize, usize, Vec<u8>)> {
+pub unsafe fn hicon_to_rgba(icon: HICON) -> Option<(usize, usize, Vec<u8>)> {
     let mut ii = ICONINFO::default();
     unsafe { GetIconInfo(icon, &mut ii).ok()? };
     let mut res = if !ii.hbmColor.is_invalid() { unsafe { hbitmap_ex(ii.hbmColor) } } else { None };
@@ -733,8 +818,7 @@ pub fn create_search_shortcut() -> Result<PathBuf, String> {
     Ok(lnk)
 }
 
-/// Test için: kısayolun bağımsız değişkenleri ve uygulama kimliği.
-#[cfg(test)]
+/// Kısayolun bağımsız değişkenleri ve uygulama kimliği.
 pub fn shortcut_args_and_app_id(lnk: &Path) -> Option<(String, Option<String>)> {
     use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
     use windows::Win32::System::Com::STGM_READ;
@@ -1190,6 +1274,12 @@ unsafe extern "system" fn main_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             wake();
         }
     }
+    if msg == WM_SETTINGCHANGE {
+        let before = SYSTEM_DARK.load(std::sync::atomic::Ordering::Relaxed);
+        if before != 0 && read_system_dark() != (before == 2) {
+            wake();
+        }
+    }
     if msg != 0 && msg == EXIT_MSG.load(std::sync::atomic::Ordering::Relaxed) {
         crate::platform::tray::request_exit();
         return LRESULT(0);
@@ -1201,8 +1291,8 @@ unsafe extern "system" fn main_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let n = cds.cbData as usize / 2;
             let w = unsafe { std::slice::from_raw_parts(cds.lpData as *const u16, n) };
             let req = String::from_utf16_lossy(w).trim_end_matches('\0').to_string();
-            if req == SEARCH_REQUEST {
-                // "Gezgin Ara" düğmesi: yalnızca arama penceresi açılır, ana pencere tepside kalır.
+            if req == SEARCH_REQUEST || req.starts_with(&format!("{SEARCH_REQUEST}:")) || req == crate::shell::OFF_REQUEST {
+                // "Gezgin Ara" düğmesi ve görev çubuğu istekleri: ana pencere tepside kalır.
                 queue_open_request(&req);
                 return LRESULT(1);
             }
@@ -1283,7 +1373,8 @@ pub fn bring_to_front(hwnd: isize) {
         let fg = GetForegroundWindow();
         let fg_thread = GetWindowThreadProcessId(fg, None);
         let me = GetCurrentThreadId();
-        let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+        // Yanıt vermeyen pencereye bağlanan iş parçacığı onunla birlikte takılır.
+        let attached = fg_thread != 0 && fg_thread != me && !IsHungAppWindow(fg).as_bool() && AttachThreadInput(me, fg_thread, true).as_bool();
         // Windows, son girişi alan sürecin öne geçmesine izin verir: kullanılmayan F24 tuşuna
         // bir an bas-bırak (hiçbir uygulamada karşılığı yoktur).
         {
@@ -1986,6 +2077,30 @@ pub fn pictures_library_folders() -> Vec<PathBuf> {
     out
 }
 
+/// Tema dosyası (.json) seçme penceresi: `save_as` verilirse kaydetme, yoksa açma.
+pub fn theme_file(save_as: Option<&str>) -> Option<PathBuf> {
+    unsafe {
+        let dlg: IFileDialog = match save_as {
+            Some(_) => CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER),
+            None => CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER),
+        }
+        .ok()?;
+        let spec = [windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: windows::core::w!("Gezgin Fare teması (*.json)"), pszSpec: windows::core::w!("*.json") }];
+        let _ = dlg.SetFileTypes(&spec);
+        let _ = dlg.SetDefaultExtension(windows::core::w!("json"));
+        if let Some(n) = save_as {
+            let _ = dlg.SetFileName(PCWSTR(wide(n).as_ptr()));
+        }
+        if let Ok(o) = dlg.GetOptions() {
+            let _ = dlg.SetOptions(o | FOS_FORCEFILESYSTEM);
+        }
+        let owner = main_hwnd();
+        dlg.Show(if owner.0.is_null() { None } else { Some(owner) }).ok()?;
+        let p = dlg.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        Some(PathBuf::from(take_pwstr(p)))
+    }
+}
+
 /// Windows'un klasör seçme penceresi.
 pub fn pick_folder(title: &str) -> Option<PathBuf> {
     unsafe {
@@ -2301,11 +2416,6 @@ pub fn work_area_at_cursor() -> [i32; 4] {
         }
         [0, 0, 1920, 1040]
     }
-}
-
-/// `hwnd` hâlâ var olan bir pencere mi (başka süreçlerin pencereleri için de).
-pub fn window_exists(hwnd: isize) -> bool {
-    unsafe { IsWindow(Some(HWND(hwnd as *mut c_void))).as_bool() }
 }
 
 /// Arama penceresi gibi ikincil, çerçevesiz bir pencereye Windows 11 görünümü verir: yuvarlak köşe,

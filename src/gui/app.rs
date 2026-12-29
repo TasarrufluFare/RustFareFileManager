@@ -155,6 +155,13 @@ pub struct Settings {
     /// Arama kapsamı: true = tüm bilgisayar, false = bulunulan konum (klasör ve alt klasörleri).
     /// Giriş / Bu bilgisayar gibi klasör olmayan konumlarda her zaman tüm bilgisayar.
     pub search_global: bool,
+    /// Windows görev çubuğu yerine Gezgin Fare çubuğu (ADR 0016).
+    pub taskbar: bool,
+    pub shell_glass: crate::shell::Glass,
+    /// explorer.exe kapatılsın, masaüstünü de Gezgin Fare sunsun (ADR 0019).
+    pub own_desktop: bool,
+    /// Masaüstü widget'ları (`shell::widgets` bitleri; 0 = kapalı).
+    pub widgets: u8,
     /// Klasör ziyaret sıklığı (görev çubuğu atlama listesindeki "Sık kullanılanlar" için).
     pub folder_visits: HashMap<String, FolderVisit>,
     /// Görev çubuğu atlama listesinde sabitlenmiş ve sık kullanılan klasörleri göster.
@@ -179,13 +186,23 @@ pub struct Settings {
     pub search_corner_radius: u8,
     /// Arama penceresi kapanırken pikselleri saçılan patlama animasyonu (ADR 0006).
     pub search_close_burst: bool,
-    /// Aç/Kaydet pencereleri açılınca dosyayı Gezgin Fare'de seç (seçim kipi).
+    /// Dosya açma pencerelerinin yerine Gezgin Fare'nin seçim kipini kullan (ADR 0041).
     pub dialog_pick: bool,
+    /// Dosya seçiciyle en son gönderilen dosya ya da klasör: seçici bulunduğu klasörde açılır.
+    pub last_pick: Option<PathBuf>,
     /// Pencerenin normal (büyütülmemiş) dış dikdörtgeni ve büyütülmüş olup olmadığı.
     pub window_rect: Option<[i32; 4]>,
     pub window_max: bool,
     /// Kullanıcı renkleri (yazılar, paneller, saydamlık tonu).
     pub colors: crate::gui::colors::Colors,
+    /// Kullanıcının kaydettiği temalar (ADR 0045).
+    pub my_themes: Vec<crate::gui::themes::Theme>,
+    /// Tema seçilince yerini kaybeden, kaydedilmemiş son görünüm.
+    pub last_look: Option<crate::gui::themes::Look>,
+    /// Windows'un açık/koyu moduna göre `theme_light` / `theme_dark` arasında geç.
+    pub theme_follow: bool,
+    pub theme_light: String,
+    pub theme_dark: String,
 }
 
 impl Settings {
@@ -341,6 +358,10 @@ impl Default for Settings {
             index_enabled: true,
             index_skip_drives: Vec::new(),
             index_excludes: Vec::new(),
+            taskbar: false,
+            shell_glass: Default::default(),
+            own_desktop: false,
+            widgets: 0,
             show_recent: true,
             search_global: false,
             folder_visits: HashMap::new(),
@@ -357,9 +378,15 @@ impl Default for Settings {
             search_corner_radius: 12,
             search_close_burst: true,
             dialog_pick: false,
+            last_pick: None,
             window_rect: None,
             window_max: false,
             colors: crate::gui::colors::Colors { tint_strength: 0.35, ..Default::default() },
+            my_themes: Vec::new(),
+            last_look: None,
+            theme_follow: false,
+            theme_light: String::new(),
+            theme_dark: String::new(),
         }
     }
 }
@@ -489,6 +516,8 @@ pub struct Tab {
     pub column_major: bool,
     /// Gruplama: (ilk öğenin dizini, başlık). Boşsa gruplama yok.
     pub groups: Vec<(usize, String)>,
+    /// Dosya seçicinin sekmesi: yalnızca bunlar listelenir.
+    pub only: Option<crate::gui::picker::Only>,
 }
 
 impl Tab {
@@ -525,6 +554,7 @@ impl Tab {
             grid_rows_visible: 10,
             column_major: false,
             groups: Vec::new(),
+            only: None,
         }
     }
 
@@ -797,12 +827,13 @@ pub struct App {
     pub search_popup: crate::gui::search_popup::SearchPopup,
     /// Süren kapanış patlaması.
     pub burst: Option<crate::gui::burst::Burst>,
-    /// İletişim kutusu seçim kipi: (Aç/Kaydet penceresi, seçimden önce tepsideydi mi). ADR 0004.
-    pub pick: Option<(isize, bool)>,
+    /// Başka programın dosya penceresi için süren seçim (ADR 0041).
+    pub pick: Option<crate::gui::picker::Picker>,
     pub hwnd_set: bool,
     pub last_title: String,
     pub settings_open: bool,
     pub settings_tab: u8,
+    pub tune: crate::gui::tune_ui::Tune,
     /// Uygulanan görsel ayarların imzası (değişince stil/pencere efektleri yeniden uygulanır).
     pub applied_style: String,
     pub applied_window: String,
@@ -812,6 +843,7 @@ pub struct App {
     /// Görünüm ayarları şu an hangi klasör için uygulanmış ve son durum.
     pub pref_key: Option<String>,
     pub fade_pending: bool,
+    pub theme_ui: crate::gui::themes::ThemeUi,
     pub pref_snapshot: Option<FolderPrefs>,
     pub cloud: crate::gui::cloud::CloudCache,
     pub bench_state: (bool, bool),
@@ -914,12 +946,14 @@ impl App {
             last_title: String::new(),
             settings_open: false,
             settings_tab: 0,
+            tune: Default::default(),
             applied_style: String::new(),
             applied_window: String::new(),
             inject_release: None,
             applied_titlebar: None,
             pref_key: None,
             fade_pending: true,
+            theme_ui: Default::default(),
             pref_snapshot: None,
             cloud: crate::gui::cloud::CloudCache::new(&ctx),
             bench_state: (false, false),
@@ -1161,6 +1195,9 @@ impl App {
         } else {
             tab.raw.iter().filter(|e| fsops::visible(e, s.show_hidden, s.show_protected)).cloned().collect()
         };
+        if let Some(only) = &tab.only {
+            items.retain(|e| only.shows(&e.name, e.is_dir));
+        }
         let plain_home = tab.loc == Loc::Home && tab.search.is_none();
         if !plain_home {
             fsops::sort_entries_ext(&mut items, s.sort_key, s.sort_asc, s.folders_first, &App::type_name);
@@ -1476,7 +1513,7 @@ impl App {
             h.stop();
         }
         let fx = self.settings.tab_close_fx;
-        if let Some(&rect) = self.tab_rects.get(i).filter(|_| fx != crate::gui::slash::CloseFx::None) {
+        if let Some(&rect) = self.tab_rects.get(i).filter(|_| fx != crate::gui::slash::CloseFx::None && win::animations_on()) {
             let v = self.ctx.style().visuals.clone();
             self.tab_cuts.push(crate::gui::slash::TabCut {
                 rect,
@@ -1636,19 +1673,6 @@ impl App {
     }
 
     pub fn open_entry(&mut self, path: &Path, new_tab: bool) {
-        // Seçim kipi: dosya açmak yerine Aç/Kaydet penceresine gönder (klasörler normal açılır).
-        if let Some((dlg, _)) = self.pick {
-            if !path.is_dir() {
-                let sel = self.tab().selected_paths();
-                let parent = path.parent();
-                let mut files: Vec<PathBuf> = if sel.iter().any(|p| p == path) { sel } else { vec![path.to_path_buf()] };
-                // İletişim kutusu birden çok dosyayı yalnızca aynı klasörden kabul eder.
-                files.retain(|f| !f.is_dir() && f.parent() == parent);
-                crate::platform::shellwatch::pick_send(dlg, files);
-                self.end_pick(false);
-                return;
-            }
-        }
         // Sanal kabuk öğesi mi?
         let virt = self.tab().items.iter().find(|e| e.virt && e.path == path).cloned();
         if let Some(e) = virt {
@@ -1678,53 +1702,6 @@ impl App {
             }
         } else {
             crate::platform::launch::open_files(vec![path.to_path_buf()], self.settings.sort_key, self.settings.sort_asc);
-        }
-    }
-
-    /// Seçim kipi şeridi: ne yapılacağını söyler; "Bu klasörü seç" ve "İptal" düğmeleri (Esc = iptal).
-    fn show_pick_banner(&mut self, ctx: &egui::Context) {
-        let Some((dlg, _)) = self.pick else { return };
-        if !win::window_exists(dlg) {
-            // Kullanıcı iletişim kutusunu kendisi kapattı ya da onayladı.
-            self.end_pick(false);
-            return;
-        }
-        let dir = self.tab().dir().map(|d| d.to_path_buf());
-        let mut done = None;
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            done = Some(true);
-        }
-        let fill = self.settings.area_fill(crate::gui::colors::Area::Popup, self.theme_dark());
-        egui::TopBottomPanel::bottom("pick-banner").frame(egui::Frame::new().fill(fill).inner_margin(8.0)).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("Seçim kipi:");
-                ui.label("Aç/Kaydet penceresine göndermek için dosyayı çift tıklayın ya da Enter'a basın.");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("İptal (Esc)").clicked() {
-                        done = Some(true);
-                    }
-                    if ui.add_enabled(dir.is_some(), egui::Button::new("Bu klasörü seç")).on_hover_text("Kaydet için: pencereyi bu klasöre götürür, dosya adı korunur").clicked() {
-                        if let Some(d) = dir.clone() {
-                            crate::platform::shellwatch::pick_goto(dlg, d);
-                        }
-                        done = Some(false);
-                    }
-                });
-            });
-        });
-        if let Some(cancel) = done {
-            self.end_pick(cancel);
-        }
-    }
-
-    /// Seçim kipinden çıkar. İptalde iletişim kutusu öne getirilir; Gezgin Fare tepsideydiyse geri döner.
-    fn end_pick(&mut self, cancel: bool) {
-        let Some((dlg, was_hidden)) = self.pick.take() else { return };
-        if cancel {
-            win::bring_to_front(dlg);
-        }
-        if was_hidden {
-            crate::platform::tray::hide_main();
         }
     }
 
@@ -2013,6 +1990,13 @@ impl App {
                         self.tabs[i].pending_select = sel;
                     }
                 }
+            }
+            if let Some(t) = self.pick.as_mut().map(|p| p.tab_mut()) {
+                let sel: Vec<PathBuf> = r.select.iter().filter(|p| p.parent().zip(t.dir()).is_some_and(|(a, b)| fsops::same_path(a, b))).cloned().collect();
+                if !sel.is_empty() {
+                    t.pending_select = sel;
+                }
+                t.reload_due = Some(Instant::now());
             }
             self.errors(r.errors);
         }
@@ -2667,7 +2651,7 @@ impl App {
             }
         }
         // Yön tuşları
-        self.handle_arrows(ctx);
+        self.handle_arrows(ctx, &[Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Space]);
 
         // Yazarak atlama
         let typed: String = events
@@ -2698,7 +2682,8 @@ impl App {
         }
     }
 
-    fn handle_arrows(&mut self, ctx: &egui::Context) {
+    /// `keys`: listeye giden tuşlar (dosya seçicide bir bölümü arama kutusunundur).
+    pub(super) fn handle_arrows(&mut self, ctx: &egui::Context, keys: &[egui::Key]) {
         use egui::Key;
         let i = self.active;
         let tab = &mut self.tabs[i];
@@ -2708,7 +2693,6 @@ impl App {
         }
         let view = self.settings.view;
         let (cols, colmajor, page) = (tab.grid_cols.max(1), tab.column_major, tab.grid_rows_visible.max(1));
-        let keys = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Space];
         let presses: Vec<(Key, egui::Modifiers)> = ctx.input(|inp| {
             inp.events
                 .iter()
@@ -2786,7 +2770,7 @@ impl App {
     // Dosya sistemi izleme
 
     fn sync_watcher(&mut self) {
-        let wanted: HashSet<PathBuf> = self.tabs.iter().filter_map(|t| t.dir().map(|p| p.to_path_buf())).collect();
+        let wanted: HashSet<PathBuf> = self.tabs.iter().chain(self.pick.iter().map(|p| p.tab())).filter_map(|t| t.dir().map(|p| p.to_path_buf())).collect();
         if wanted == self.watched {
             return;
         }
@@ -2805,7 +2789,7 @@ impl App {
         let dirty: HashSet<PathBuf> = std::mem::take(&mut *self.fs_dirty.lock().unwrap());
         let now = Instant::now();
         if !dirty.is_empty() {
-            for t in self.tabs.iter_mut() {
+            for t in self.tabs.iter_mut().chain(self.pick.iter_mut().map(|p| p.tab_mut())) {
                 if let Some(d) = t.loc.path() {
                     if dirty.iter().any(|p| fsops::same_path(p, d)) && t.reload_due.is_none() {
                         t.reload_due = Some(now + Duration::from_millis(200));
@@ -2831,37 +2815,42 @@ impl App {
         }
     }
 
+    /// Sekmenin arka plandan gelen klasör içeriğini ve arama sonuçlarını alır.
+    pub(super) fn poll_tab(&mut self, i: usize) {
+        if let Some(rx) = &self.tabs[i].loading {
+            if let Ok(r) = rx.try_recv() {
+                self.finish_load(i, r);
+            }
+        }
+        // Arama sonuçları
+        let tab = &mut self.tabs[i];
+        if let Some(due) = tab.search_due {
+            if Instant::now() >= due {
+                self.start_search(i);
+            } else {
+                self.ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        self.refresh_global_search(i);
+        let tab = &self.tabs[i];
+        if let Some(h) = &tab.search {
+            let n = h.results.lock().unwrap().len();
+            // Genel arama sonuçları tek seferde gelir: yalnızca bittiğinde tazele
+            // (yenilenen küme aynı uzunlukta olabileceği için search_seen o zamana dek MAX kalır).
+            let ready = !h.global || h.done.load(std::sync::atomic::Ordering::Relaxed);
+            if ready && n != tab.search_seen {
+                self.rebuild_items(i);
+            }
+        }
+    }
+
     fn poll_loads(&mut self) {
         if let Some(v) = self.recent_pending.lock().unwrap().take() {
             self.recent = v;
         }
         self.poll_gallery();
         for i in 0..self.tabs.len() {
-            if let Some(rx) = &self.tabs[i].loading {
-                if let Ok(r) = rx.try_recv() {
-                    self.finish_load(i, r);
-                }
-            }
-            // Arama sonuçları
-            let tab = &mut self.tabs[i];
-            if let Some(due) = tab.search_due {
-                if Instant::now() >= due {
-                    self.start_search(i);
-                } else {
-                    self.ctx.request_repaint_after(Duration::from_millis(100));
-                }
-            }
-            self.refresh_global_search(i);
-            let tab = &self.tabs[i];
-            if let Some(h) = &tab.search {
-                let n = h.results.lock().unwrap().len();
-                // Genel arama sonuçları tek seferde gelir: yalnızca bittiğinde tazele
-                // (yenilenen küme aynı uzunlukta olabileceği için search_seen o zamana dek MAX kalır).
-                let ready = !h.global || h.done.load(std::sync::atomic::Ordering::Relaxed);
-                if ready && n != tab.search_seen {
-                    self.rebuild_items(i);
-                }
-            }
+            self.poll_tab(i);
         }
         if let Some(rx) = &self.bin_loading {
             if let Ok(r) = rx.try_recv() {
@@ -2958,6 +2947,23 @@ impl App {
         }
     }
 
+    /// Görev çubuğu ve widget sürecini ayarlarla eşitler. Yalnızca ana örnek yönetir.
+    fn sync_shell(&self) {
+        if std::env::args().any(|a| a == "--new-window") || std::env::var("RUSTFARE_BENCH_LOG").is_ok() {
+            return;
+        }
+        let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+        let st = &self.settings;
+        crate::shell::configure((st.taskbar || st.widgets != 0).then(|| crate::shell::Config {
+            bg: rgb(st.area_base(crate::gui::colors::Area::Title, self.theme_dark())),
+            accent: rgb(self.accent_color()),
+            bar: st.taskbar,
+            glass: st.shell_glass,
+            desktop: st.taskbar && st.own_desktop,
+            widgets: st.widgets,
+        }));
+    }
+
     /// Gezgin Fare varsayılan dosya yöneticisi mi (kayıt bu exe'yi mi gösteriyor)? 5 sn önbellekli.
     pub fn is_default_fm(&mut self) -> bool {
         if let Some((t, v)) = self.fm_check {
@@ -3009,6 +3015,8 @@ impl App {
         if caps.is_empty() {
             return;
         }
+        // Dosya seçici kendi penceresinde açılır; ana pencere öne gelmez.
+        let raise = caps.iter().any(|c| !matches!(c, crate::platform::shellwatch::Capture::Pick(_)));
         for c in caps {
             match c {
                 crate::platform::shellwatch::Capture::Folder { dir, select } => {
@@ -3021,14 +3029,11 @@ impl App {
                 }
                 crate::platform::shellwatch::Capture::ThisPc => self.new_tab(Loc::ThisPc),
                 crate::platform::shellwatch::Capture::Home => self.new_tab(Loc::Home),
-                crate::platform::shellwatch::Capture::Pick { dlg, was_hidden } => {
-                    // Önceki seçim sürerken yeni kutu gelirse "tepsiye dön" bilgisi korunur.
-                    let was_hidden = was_hidden || self.pick.is_some_and(|p| p.1);
-                    self.pick = Some((dlg, was_hidden));
-                    // show_main zaten öne getirdi; ek "öne getir" denemeleri gerekmez.
-                    return;
-                }
+                crate::platform::shellwatch::Capture::Pick(req) => self.begin_pick(req),
             }
+        }
+        if !raise {
+            return;
         }
         win::bring_main_to_front();
         let now = Instant::now();
@@ -3111,7 +3116,30 @@ impl App {
         });
     }
 
-    fn sync_folder_prefs(&mut self) {
+    /// Ctrl + fare tekerleği: simge boyutu.
+    pub(super) fn wheel_view(&mut self, ctx: &egui::Context) {
+        let (zoom_delta, ctrl) = ctx.input(|i| (i.raw_scroll_delta.y, i.modifiers.ctrl));
+        if ctrl && zoom_delta != 0.0 && ctx.is_pointer_over_area() && !crate::gui::gallery::is_gallery(&self.tabs[self.active].loc) {
+            let order = [
+                ViewMode::Details,
+                ViewMode::List,
+                ViewMode::Small,
+                ViewMode::Medium,
+                ViewMode::Large,
+                ViewMode::ExtraLarge,
+            ];
+            if self.settings.ui_style == UiStyle::Kristal {
+                // Kristal: yalnızca farklı görünen adımlar.
+                self.settings.view = crate::gui::kristal::wheel_step(self.settings.view, zoom_delta > 0.0);
+            } else {
+                let cur = order.iter().position(|v| *v == self.settings.view).unwrap_or(0) as isize;
+                let next = (cur + if zoom_delta > 0.0 { 1 } else { -1 }).clamp(0, order.len() as isize - 1);
+                self.settings.view = order[next as usize];
+            }
+        }
+    }
+
+    pub(super) fn sync_folder_prefs(&mut self) {
         let (key, save) = match &self.tab().loc {
             Loc::Dir(p) => (folder_key(p), true),
             l => (format!("::{}", l.title()), false),
@@ -3157,6 +3185,14 @@ impl App {
             }
             if p == win::SEARCH_REQUEST {
                 self.open_search_popup(String::new());
+                continue;
+            }
+            if let Some(anchor) = p.strip_prefix(&format!("{}:", win::SEARCH_REQUEST)) {
+                self.open_search_at_dock(anchor);
+                continue;
+            }
+            if p == crate::shell::OFF_REQUEST {
+                self.settings.taskbar = false;
                 continue;
             }
             let path = normalize_path(Path::new(&p));
@@ -3278,10 +3314,11 @@ impl eframe::App for App {
             }
             self.hwnd_set = true;
         }
+        self.sync_theme_pair();
         self.apply_visual_settings(ctx);
         if self.fade_pending {
             self.fade_pending = false;
-            if self.settings.open_animation && std::env::var("RUSTFARE_BENCH_LOG").is_err() {
+            if self.settings.open_animation && win::animations_on() && std::env::var("RUSTFARE_BENCH_LOG").is_err() {
                 win::fade_in(self.settings.effective_window_opacity());
             }
         }
@@ -3290,8 +3327,10 @@ impl eframe::App for App {
         self.sync_folder_prefs();
         self.sync_jump_list();
         self.sync_shell_watch();
+        self.sync_shell();
         self.draw_quick_look(ctx);
         self.show_search_popup(ctx);
+        self.show_picker(ctx);
         self.show_burst(ctx);
         self.update_tick();
         self.draw_update_prompt(ctx);
@@ -3301,7 +3340,7 @@ impl eframe::App for App {
         self.sync_background(ctx, frame);
         // Dizin değişiklikleri yalnızca görünür bir tüm bilgisayar araması ya da Arama ayarları
         // açıkken arayüzü yeniden çizdirsin.
-        let interest = self.tabs.iter().any(|t| t.search.as_ref().is_some_and(|h| h.global)) || (self.settings_open && self.settings_tab == 4);
+        let interest = self.tabs.iter().chain(self.pick.iter().map(|p| p.tab())).any(|t| t.search.as_ref().is_some_and(|h| h.global)) || (self.settings_open && self.settings_tab == 4);
         crate::engine::index::set_ui_interest(interest);
         self.perf_log(ctx);
         self.handle_open_requests();
@@ -3328,31 +3367,12 @@ impl eframe::App for App {
 
         self.text_focus = self.text_focus_now;
         self.text_focus_now = false;
-        self.show_pick_banner(ctx);
         self.handle_keys(ctx);
         self.apply_actions();
 
         // Ctrl + fare tekerleği: simge boyutu
         if !self.text_focus && self.dialog.is_none() {
-            let (zoom_delta, ctrl) = ctx.input(|i| (i.raw_scroll_delta.y, i.modifiers.ctrl));
-            if ctrl && zoom_delta != 0.0 && ctx.is_pointer_over_area() && !crate::gui::gallery::is_gallery(&self.tabs[self.active].loc) {
-                let order = [
-                    ViewMode::Details,
-                    ViewMode::List,
-                    ViewMode::Small,
-                    ViewMode::Medium,
-                    ViewMode::Large,
-                    ViewMode::ExtraLarge,
-                ];
-                if self.settings.ui_style == UiStyle::Kristal {
-                    // Kristal: yalnızca farklı görünen adımlar.
-                    self.settings.view = crate::gui::kristal::wheel_step(self.settings.view, zoom_delta > 0.0);
-                } else {
-                    let cur = order.iter().position(|v| *v == self.settings.view).unwrap_or(0) as isize;
-                    let next = (cur + if zoom_delta > 0.0 { 1 } else { -1 }).clamp(0, order.len() as isize - 1);
-                    self.settings.view = order[next as usize];
-                }
-            }
+            self.wheel_view(ctx);
         }
 
         self.draw(ctx);
@@ -3414,6 +3434,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::shell::configure(None);
         crate::platform::tray::remove_icon();
         self.calc_cancel.store(true, AO::Relaxed);
         for t in &self.tabs {

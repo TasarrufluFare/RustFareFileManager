@@ -1210,7 +1210,11 @@ impl App {
             ui.weak("Son kullanılan dosyalar gizli.");
             return;
         }
-        let recent = self.recent.clone();
+        let mut recent = self.recent.clone();
+        if let Some(only) = &self.tab().only {
+            let t = self.recent_targets.lock().unwrap();
+            recent.retain(|e| t.get(&e.path).is_some_and(|p| only.shows(&p.to_string_lossy(), false) || p.is_dir()));
+        }
         self.recent_sel.retain(|p| recent.iter().any(|e| &e.path == p));
         if recent.is_empty() {
             ui.weak("Son kullanılan dosya yok.");

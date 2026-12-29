@@ -7,8 +7,38 @@ use crate::engine::index;
 /// Komut hedeflerinin öneki; geri kalanı (`ms-settings:` ve `https:` gibi) kabukla açılır.
 pub const CMD_PREFIX: &str = "gezgin:cmd:";
 
+/// Türkçe ve ASCII yazımları aynı arama biçimine getirir.
+pub fn fold(s: &str) -> String {
+    s.to_lowercase().chars().filter_map(|c| match c {
+        '\u{307}' => None,
+        'ı' => Some('i'),
+        'ç' => Some('c'),
+        'ğ' => Some('g'),
+        'ö' => Some('o'),
+        'ş' => Some('s'),
+        'ü' => Some('u'),
+        _ => Some(c),
+    }).collect()
+}
+
 /// (ad, ek arama sözcükleri, hedef). Sözcükler Türkçe ve İngilizce; eşleşme baştan.
 const CATALOG: &[(&str, &str, &str)] = &[
+    ("Sistem ortam değişkenlerini düzenle", "ortam değişkenleri ortam değişkenlerini ortam değişkenlerini düzenle environment variables edit system environment variables path kullanıcı değişkenleri", "gezgin:cmd:environment"),
+    ("Komut İstemi", "cmd cmd.exe command prompt command line terminal komut satırı", "gezgin:cmd:cmd"),
+    ("Windows PowerShell", "powershell powershell.exe ps terminal", "gezgin:cmd:powershell"),
+    ("Windows Terminal", "terminal wt console", "gezgin:cmd:terminal"),
+    ("Görev Yöneticisi", "task manager taskmgr işlemler performans", "gezgin:cmd:taskmgr"),
+    ("Aygıt Yöneticisi", "device manager devmgmt sürücüler driver", "gezgin:cmd:devices"),
+    ("Disk Yönetimi", "disk management diskmgmt bölümler partition", "gezgin:cmd:disks"),
+    ("Hizmetler", "services services.msc servisler", "gezgin:cmd:services"),
+    ("Kayıt Defteri Düzenleyicisi", "registry regedit kayıt defteri", "gezgin:cmd:registry"),
+    ("Sistem Yapılandırması", "system configuration msconfig başlangıç", "gezgin:cmd:msconfig"),
+    ("Gelişmiş Sistem Ayarları", "advanced system settings systempropertiesadvanced sistem özellikleri", "gezgin:cmd:advanced"),
+    ("Program Ekle veya Kaldır", "appwiz.cpl programs features programlar kaldır", "gezgin:cmd:programs"),
+    ("Ağ Bağlantıları", "network connections ncpa.cpl bağdaştırıcı adapter", "gezgin:cmd:network"),
+    ("Disk Temizleme", "disk cleanup cleanmgr", "gezgin:cmd:cleanup"),
+    ("Sistem Bilgisi", "system information msinfo32", "gezgin:cmd:systeminfo"),
+    ("Gelişmiş Güvenlik Duvarı", "windows firewall wf.msc güvenlik duvarı", "gezgin:cmd:firewall"),
     ("Kilitle", "lock ekranı kilitle", "gezgin:cmd:lock"),
     ("Uyku", "sleep uyut askıya al", "gezgin:cmd:sleep"),
     ("Oturumu kapat", "sign out logoff log off çıkış yap", "gezgin:cmd:logoff"),
@@ -82,6 +112,8 @@ pub fn score(folded_name: &str, folded_words: &str, fq: &str) -> Option<u32> {
         Some(650)
     } else if fq.chars().count() >= 2 && folded_words.split(' ').any(|w| w.starts_with(fq)) {
         Some(400)
+    } else if fq.contains(' ') && folded_words.contains(fq) {
+        Some(350)
     } else {
         None
     }
@@ -129,6 +161,30 @@ pub fn run(target: &str) -> Result<(), String> {
         unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) == IDYES }
     };
     let id = target.strip_prefix(CMD_PREFIX).unwrap_or(target);
+    // Yalnızca katalogdaki sabit araçlar ve bağımsız değişkenler çalıştırılır.
+    let tool = match id {
+        "environment" | "advanced" => Some(("SystemPropertiesAdvanced.exe", "")),
+        "cmd" => Some(("cmd.exe", "")),
+        "powershell" => Some(("WindowsPowerShell\\v1.0\\powershell.exe", "")),
+        "terminal" => return crate::platform::win::launch("wt.exe", "", None),
+        "taskmgr" => Some(("Taskmgr.exe", "")),
+        "devices" => Some(("mmc.exe", "devmgmt.msc")),
+        "disks" => Some(("mmc.exe", "diskmgmt.msc")),
+        "services" => Some(("mmc.exe", "services.msc")),
+        "registry" => Some(("regedit.exe", "")),
+        "msconfig" => Some(("msconfig.exe", "")),
+        "programs" => Some(("control.exe", "appwiz.cpl")),
+        "network" => Some(("control.exe", "ncpa.cpl")),
+        "cleanup" => Some(("cleanmgr.exe", "")),
+        "systeminfo" => Some(("msinfo32.exe", "")),
+        "firewall" => Some(("mmc.exe", "wf.msc")),
+        _ => None,
+    };
+    if let Some((exe, args)) = tool {
+        let root = std::env::var_os("SystemRoot").ok_or("Windows dizini bulunamadı.")?;
+        let exe = std::path::PathBuf::from(root).join("System32").join(exe);
+        return crate::platform::win::launch(&exe.to_string_lossy(), args, None);
+    }
     let ok = unsafe {
         match id {
             "lock" => LockWorkStation().is_ok(),
@@ -173,7 +229,7 @@ mod tests {
     use super::*;
 
     fn f(s: &str) -> String {
-        s.to_lowercase().replace('\u{307}', "").replace('ı', "i")
+        fold(s)
     }
 
     #[test]
@@ -195,6 +251,11 @@ mod tests {
         assert!(names("duvar").contains(&"Ayarlar: Arka plan"));
         assert!(names("wifi").contains(&"Ayarlar: Wi-Fi"));
         assert!(names("güncelleme").contains(&"Ayarlar: Windows Update"));
+        assert!(names("ortam değişkenlerini").contains(&"Sistem ortam değişkenlerini düzenle"));
+        assert!(names("environment variables").contains(&"Sistem ortam değişkenlerini düzenle"));
+        assert!(names("cmd").contains(&"Komut İstemi"));
+        assert!(names("taskmgr").contains(&"Görev Yöneticisi"));
+        assert!(names("ortam degiskenlerini").contains(&"Sistem ortam değişkenlerini düzenle"));
         assert!(names("x").is_empty() || !names("x").contains(&"Kilitle"));
     }
 

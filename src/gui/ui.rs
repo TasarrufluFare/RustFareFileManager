@@ -117,6 +117,16 @@ impl App {
         if self.settings.show_status {
             self.draw_status(ctx);
         }
+        self.draw_panes(ctx);
+        self.draw_jobs(ctx);
+        self.draw_toasts(ctx);
+        self.draw_settings(ctx);
+        self.draw_dialog(ctx);
+        self.handle_external_drop(ctx);
+    }
+
+    /// Kenar çubuğu, önizleme ve dosya alanı (dosya seçicide de aynısı).
+    pub(super) fn draw_panes(&mut self, ctx: &egui::Context) {
         if self.settings.show_nav {
             let side_fill = self.settings.area_fill(Area::Nav, self.theme_dark());
             egui::SidePanel::left("nav")
@@ -150,11 +160,6 @@ impl App {
                     None => self.draw_main(ui),
                 }
             });
-        self.draw_jobs(ctx);
-        self.draw_toasts(ctx);
-        self.draw_settings(ctx);
-        self.draw_dialog(ctx);
-        self.handle_external_drop(ctx);
     }
 
     /// Bölünmüş görünüm: iki sekme yan yana. Her bölme çizilirken etkin sekme geçici olarak o bölmenin sekmesidir;
@@ -380,7 +385,7 @@ impl App {
             });
     }
 
-    fn draw_address(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_address(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("address")
             .frame(egui::Frame::side_top_panel(&ctx.style()).fill(self.settings.area_fill(Area::Toolbar, self.theme_dark())).inner_margin(egui::Margin::symmetric(6, 6)))
             .show(ctx, |ui| {
@@ -723,7 +728,7 @@ impl App {
 
     // -----------------------------------------------------------------------
 
-    fn draw_commands(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_commands(&mut self, ctx: &egui::Context) {
         let fill = self.settings.area_fill(Area::Toolbar, self.theme_dark());
         egui::TopBottomPanel::top("commands").frame(egui::Frame::side_top_panel(&ctx.style()).fill(fill)).show(ctx, |ui| {
             self.apply_area_text(ui, Area::Toolbar);
@@ -802,7 +807,8 @@ impl App {
                 ui.menu_button(self.ic(g::MORE, "..."), |ui| self.more_menu(ui));
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(egui::Button::new(self.ic('\u{E713}', "Ayarlar")).frame(false).min_size(Vec2::new(32.0, 28.0))).on_hover_text("Ayarlar (Ctrl+,)").clicked() {
+                    let picking = self.tab().only.is_some();
+                    if !picking && ui.add(egui::Button::new(self.ic('\u{E713}', "Ayarlar")).frame(false).min_size(Vec2::new(32.0, 28.0))).on_hover_text("Ayarlar (Ctrl+,)").clicked() {
                         self.settings_open = !self.settings_open;
                     }
                     let label = if self.settings.show_preview { "Önizlemeyi gizle" } else { "Ayrıntılar" };
@@ -1290,7 +1296,7 @@ impl App {
     // -----------------------------------------------------------------------
     // Durum çubuğu, işler, bildirimler
 
-    fn draw_status(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_status(&mut self, ctx: &egui::Context) {
         let fill = self.settings.area_fill(Area::Status, self.theme_dark());
         let kristal_ui = self.settings.ui_style == UiStyle::Kristal;
         let frame = if kristal_ui {
@@ -1444,7 +1450,7 @@ impl App {
             });
     }
 
-    fn draw_toasts(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_toasts(&mut self, ctx: &egui::Context) {
         if self.toasts.is_empty() {
             return;
         }
@@ -1761,7 +1767,7 @@ impl App {
     // -----------------------------------------------------------------------
     // İletişim kutuları
 
-    fn draw_dialog(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.dialog.take() else { return };
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::new("dialog")).show(ctx, |ui| {

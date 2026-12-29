@@ -2691,8 +2691,9 @@ dependencies = [
 
 [[package]]
 name = "rustfare"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
+ "base64",
  "chrono",
  "dirs",
  "eframe",
@@ -2705,12 +2706,13 @@ dependencies = [
  "trash",
  "walkdir",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "zip",
 ]
 
 [[package]]
 name = "rustfare-setup"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "eframe",
  "embed-resource",

@@ -38,8 +38,8 @@ impl App {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for (i, t) in ["Görünüm", "Renkler", "Saydamlık ve efektler", "Dosyalar ve klasörler", "Arama", "Başlangıç ve sistem", "Sürüm"].iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, t) in ["Görünüm", "Renkler", "Saydamlık ve efektler", "Dosyalar ve klasörler", "Arama", "Başlangıç ve sistem", "Sürüm", "Hafifletme"].iter().enumerate() {
                         if ui.selectable_label(self.settings_tab == i as u8, *t).clicked() {
                             self.settings_tab = i as u8;
                         }
@@ -58,16 +58,18 @@ impl App {
                         3 => self.settings_files(ui),
                         4 => self.settings_search(ui),
                         5 => self.settings_start(ui),
+                        crate::gui::tune_ui::TAB => self.settings_tune(ui, to_top),
                         _ => self.settings_version(ui),
                     }
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("Varsayılanlara dön").on_hover_text("Hızlı erişim ve açık sekmeler korunur").clicked() {
+                    if ui.button("Varsayılanlara dön").on_hover_text("Hızlı erişim, açık sekmeler ve Temalarım korunur").clicked() {
                         let keep_pinned = self.settings.pinned.clone();
                         let keep_tabs = self.settings.tabs.clone();
                         let col_widths = self.settings.col_widths;
-                        self.settings = Settings { pinned: keep_pinned, tabs: keep_tabs, col_widths, ..Settings::default() };
+                        let my_themes = std::mem::take(&mut self.settings.my_themes);
+                        self.settings = Settings { pinned: keep_pinned, tabs: keep_tabs, col_widths, my_themes, ..Settings::default() };
                         ui.ctx().set_theme(egui::ThemePreference::System);
                         ui.ctx().set_zoom_factor(1.0);
                         self.rebuild_all();
@@ -92,7 +94,7 @@ impl App {
         self.tree_children.clear();
     }
 
-    fn section(ui: &mut egui::Ui, title: &str) {
+    pub(crate) fn section(ui: &mut egui::Ui, title: &str) {
         ui.add_space(8.0);
         ui.label(RichText::new(title).strong().size(14.5));
         ui.add_space(2.0);
@@ -206,6 +208,9 @@ impl App {
                 ui.radio_value(&mut self.settings.tab_close_fx, fx, fx.label());
             }
         });
+        if !crate::platform::win::animations_on() {
+            ui.weak("Windows'ta animasyonlar kapalı olduğu için bu efektler şu an oynatılmıyor.");
+        }
         ui.weak("Kapanan sekme kesilir, tırmalanır ya da yarasalara dönüşür (0,5–0,75 sn). Bazı renk temaları kendi efektini seçer.");
 
         Self::section(ui, "Başlık çubuğu");
@@ -476,6 +481,76 @@ impl App {
             }
         });
 
+        Self::section(ui, "Görev çubuğu ve masaüstü");
+        ui.checkbox(&mut self.settings.taskbar, "Gezgin Fare görev çubuğunu kullan");
+        ui.collapsing("Saydam görünüm", |ui| {
+            let id = ui.id().with("shell_glass_draft");
+            let applied = self.settings.shell_glass;
+            let mut draft = ui.data_mut(|data| data.get_temp::<crate::shell::Glass>(id)).unwrap_or(applied);
+            ui.checkbox(&mut draft.enabled, "Saydam görünümü aç");
+            ui.add_enabled_ui(draft.enabled, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Hafif").clicked() {
+                        (draft.dock, draft.panel, draft.widget) = (48, 67, 60);
+                    }
+                    if ui.button("Dengeli").clicked() {
+                        (draft.dock, draft.panel, draft.widget) = (72, 86, 80);
+                    }
+                    if ui.button("Yoğun").clicked() {
+                        (draft.dock, draft.panel, draft.widget) = (90, 96, 94);
+                    }
+                });
+                ui.add(egui::Slider::new(&mut draft.dock, 10..=100).text("Dock opaklığı").suffix("%"));
+                ui.add(egui::Slider::new(&mut draft.panel, 20..=100).text("Panel opaklığı").suffix("%"));
+                ui.add(egui::Slider::new(&mut draft.widget, 20..=100).text("Widget opaklığı").suffix("%"));
+                ui.add(egui::Slider::new(&mut draft.border, 0..=100).text("Kenarlık opaklığı").suffix("%"));
+                ui.add(egui::Slider::new(&mut draft.radius, 0..=32).text("Köşe yarıçapı"));
+                let mut custom = draft.tint.is_some();
+                if ui.checkbox(&mut custom, "Özel zemin rengi").changed() {
+                    draft.tint = custom.then_some([24, 32, 46]);
+                }
+                if let Some(tint) = &mut draft.tint {
+                    ui.color_edit_button_srgb(tint);
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(draft != applied, egui::Button::new("Uygula")).clicked() {
+                    self.settings.shell_glass = draft;
+                }
+                if ui.button("Varsayılan ayarları yükle").clicked() {
+                    draft = Default::default();
+                }
+            });
+            ui.data_mut(|data| data.insert_temp(id, draft));
+        });
+        if self.settings.taskbar {
+            ui.weak("Gizlenen çubuğu açmak için fareyi sabitlendiği ekran kenarında kısa süre bekletin.");
+            ui.weak("Kenarı değiştirmek veya yerleşimi düzenlemek için çubuktaki Başlat simgesine sağ tıklayın.");
+        }
+        ui.add_enabled(self.settings.taskbar, egui::Checkbox::new(&mut self.settings.own_desktop, "Explorer'sız masaüstü (deneysel): explorer.exe kapatılır"))
+            .on_hover_text("Ortak medya kapakları ve oynatma denetimleri için Explorer açık kalmalıdır.");
+        if self.settings.taskbar && self.settings.own_desktop {
+            ui.weak(
+                "Masaüstünü, simgeleri ve kısayolları da Gezgin Fare sunar. Açık klasör pencereleri kapanır. Ayarlar, Hesap Makinesi ve \
+                 Fotoğraflar gibi Mağaza uygulamaları explorer.exe olmadan açılmayabilir. Bu kutuyu kapatınca, Gezgin Fare kapanınca \
+                 ya da bilgisayar yeniden başlayınca Explorer geri gelir.",
+            );
+        }
+        ui.weak(
+            "Windows görev çubuğu gizlenir, silinmez: burayı ya da çubuğa sağ tıklayıp \"Windows görev çubuğuna dön\"ü seçince, \
+             Gezgin Fare kapanınca da geri gelir. Gizli bildirim simgeleri çubuktaki ok düğmesiyle açılır.",
+        );
+        ui.horizontal(|ui| {
+            use crate::shell::widgets as w;
+            ui.label("Masaüstü widget'ları:");
+            for (bit, name) in [(w::CLOCK, "Saat"), (w::MEDIA, "Medya denetimi"), (w::SYSTEM, "Sistem durumu")] {
+                let mut on = self.settings.widgets & bit != 0;
+                if ui.checkbox(&mut on, name).changed() {
+                    self.settings.widgets ^= bit;
+                }
+            }
+        });
+
         Self::section(ui, "Arka planda çalışma");
         let exe = std::env::current_exe().ok();
         let mut bg = exe.as_deref().is_some_and(crate::platform::tray::autostart_enabled_for);
@@ -515,16 +590,15 @@ impl App {
         });
         ui.weak(
             "Herhangi bir programın dosya açma/kaydetme penceresi, Gezgin Fare'de o an açık olan klasöre götürülür \
-             (dosya adınız korunur). Bu pencereler her programın parçası olduğundan tamamen Gezgin Fare ile \
-             değiştirilemez; bunun için programlara kod enjekte etmek gerekir ve güvenli değildir. \
-             Bu özellikler Gezgin Fare çalışırken (penceresi açık ya da tepside) etkindir.",
+             (dosya adınız korunur). Bu özellikler Gezgin Fare çalışırken (penceresi açık ya da tepside) etkindir.",
         );
         ui.add_space(4.0);
-        ui.checkbox(&mut self.settings.dialog_pick, "Aç/Kaydet penceresi açılınca dosyayı Gezgin Fare'de seç");
+        ui.checkbox(&mut self.settings.dialog_pick, "Programların dosya açma penceresi yerine Gezgin Fare'yi kullan");
         ui.weak(
-            "Pencere açılınca Gezgin Fare seçim kipinde öne gelir: dosyayı çift tıklayın ya da Enter'a basın, \
-             dosya o pencereye gönderilip onaylanır (aynı klasörden birden çok dosya seçilebilir). Kaydederken \
-             \"Bu klasörü seç\" ile pencereyi o klasöre götürün; Esc iptal eder.",
+            "Bir program dosya ya da klasör seçtirmek istediğinde Windows penceresi yerine Gezgin Fare \
+             dosya seçicisi açılır (son dosyayı aldığınız klasörde) ve seçiminiz o programa gönderilir. İstediğiniz an \"Windows penceresini kullan\" düğmesiyle \
+             eskisine dönebilirsiniz. Kaydetme pencereleri, yönetici olarak çalışan programlar ve kendi dosya \
+             penceresini çizen programlar Windows'taki gibi kalır.",
         );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -662,52 +736,10 @@ impl App {
     }
 
     fn settings_colors(&mut self, ui: &mut egui::Ui) {
-        use crate::gui::colors::{auto_text, contrast, default_area, presets, rgb, Area};
-        let dark = self.theme_dark();
+        use crate::gui::colors::{contrast, default_area, rgb, Area};
 
-        Self::section(ui, "Hazır renk temaları");
-        ui.horizontal_wrapped(|ui| {
-            for p in presets() {
-                let c = &p.colors;
-                let sw = |o: Option<crate::gui::colors::Rgb>, a: Area| o.map(rgb).unwrap_or_else(|| default_area(a, dark));
-                let (title, nav, content) = (sw(c.title, Area::Title), sw(c.nav, Area::Nav), sw(c.content, Area::Content));
-                let folder = c.folder_text.map(rgb).unwrap_or(ui.visuals().text_color());
-                let selected = self.settings.colors == p.colors && self.settings.accent == p.accent;
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(118.0, 62.0), egui::Sense::click());
-                let painter = ui.painter();
-                // Küçük önizleme: başlık şeridi, gezinti bölmesi, dosya alanı ve klasör adı
-                let inner = rect.shrink(4.0);
-                painter.rect_filled(inner, 4.0, content);
-                painter.rect_filled(egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), 10.0)), egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, title);
-                painter.rect_filled(egui::Rect::from_min_size(inner.min + egui::vec2(0.0, 10.0), egui::vec2(30.0, inner.height() - 10.0)), egui::CornerRadius { sw: 4, ..Default::default() }, nav);
-                painter.text(inner.min + egui::vec2(36.0, 14.0), egui::Align2::LEFT_TOP, "Klasör", egui::FontId::proportional(11.0), folder);
-                let name_c = auto_text(content);
-                painter.text(inner.min + egui::vec2(36.0, 30.0), egui::Align2::LEFT_TOP, p.name, egui::FontId::proportional(11.0), name_c);
-                let stroke = if selected {
-                    egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color)
-                } else if resp.hovered() {
-                    egui::Stroke::new(1.0_f32, ui.visuals().widgets.hovered.fg_stroke.color)
-                } else {
-                    egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color)
-                };
-                ui.painter().rect_stroke(rect.shrink(1.0), 6.0, stroke, egui::StrokeKind::Inside);
-                if resp.on_hover_text(p.name).clicked() {
-                    self.settings.colors = p.colors.clone();
-                    self.settings.accent = p.accent;
-                    if let Some(fx) = p.fx {
-                        self.settings.tab_close_fx = fx;
-                    }
-                    // Koyu temalı paneller için arayüz denetimlerini de koyu temaya al.
-                    let theme_dark = p.colors.content.map(|c| crate::gui::colors::luminance(rgb(c)) < 0.2);
-                    self.settings.dark = theme_dark;
-                    ui.ctx().set_theme(match theme_dark {
-                        Some(true) => egui::ThemePreference::Dark,
-                        Some(false) => egui::ThemePreference::Light,
-                        None => egui::ThemePreference::System,
-                    });
-                }
-            }
-        });
+        self.settings_themes(ui);
+        let dark = self.theme_dark();
 
         Self::section(ui, "Yazı renkleri");
         let content_bg = self.settings.colors.content.map(rgb).unwrap_or_else(|| default_area(Area::Content, dark));
@@ -731,11 +763,13 @@ impl App {
                 if ratio < min {
                     ui.horizontal(|ui| {
                         ui.colored_label(Color32::from_rgb(202, 80, 16), format!("{name}: dosya alanı rengiyle kontrast düşük ({ratio:.1}:1), okunması zor olabilir."));
-                        if ui.small_button("Otomatik seç").clicked() {
+                        if ui.small_button("Okunur yap").on_hover_text("Tonu korur, yalnızca gerektiği kadar koyultur ya da açar").clicked() {
+                            let r = crate::gui::themes::readable_on(rgb(c), content_bg, min);
+                            let r = Some([r.r(), r.g(), r.b()]);
                             match name {
-                                "Klasör adları" => self.settings.colors.folder_text = None,
-                                "Dosya adları" => self.settings.colors.file_text = None,
-                                _ => self.settings.colors.secondary_text = None,
+                                "Klasör adları" => self.settings.colors.folder_text = r,
+                                "Dosya adları" => self.settings.colors.file_text = r,
+                                _ => self.settings.colors.secondary_text = r,
                             }
                         }
                     });

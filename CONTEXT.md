@@ -18,11 +18,14 @@ Kodda ve dokümanlarda bu adları aynen kullan. Tanım değişirse burayı ve il
 | **jump list** | `src/platform/jumplist.rs` | Görev çubuğu atlama listesi (sık klasörler). |
 | **tray** | `src/platform/tray.rs` | Bildirim alanı simgesi ve otomatik başlatma. |
 | **SearchPopup** | `src/gui/search_popup.rs` | "Gezgin Ara" düğmesiyle açılan, temalı tüm bilgisayar arama penceresi (egui ikinci viewport); Windows aramasına dokunmaz. |
-| **seçim kipi (pick)** | `App::pick`, `shellwatch::pick_send` | Başka programın Aç/Kaydet penceresi için dosyayı Gezgin Fare'de seçip o pencereye gönderme. |
+| **dosya seçici (Picker)** | `src/gui/picker.rs`, `src/platform/pick.rs` | Başka programın dosya açma penceresi görünmez yapılır; dosya ya da klasör, ana pencerenin kendi sekme ve çizim kodunu kullanan ayrı bir pencerede seçilip ona gönderilir (ADR 0041–0044). |
 | **Burst** | `src/gui/burst.rs` | Arama penceresi kapanırken pikselleri ekrana saçılan animasyon (ayardan kapatılabilir). |
 | **Gezgin Ara** | `win::create_search_shortcut`, `--search` | Görev çubuğuna sabitlenen ayrı büyüteç düğmesi; çalışan Gezgin Fare'de arama penceresini açar (ADR 0007). |
 | **UiStyle** | `app::UiStyle`, `Settings::ui_style` | Arayüz biçimi: Klasik (varsayılan) ya da Kristal; Ayarlar → Görünüm → Arayüz. |
 | **Kristal** | `src/gui/kristal.rs` + `UiStyle::Kristal` dalları (`views.rs`, `ui.rs`, `colors.rs`) | Geometrik arayüz: kesik köşeli kartlar, tür şekilleri, altıgen Giriş peteği, disk halkaları, HUD (ADR 0013). Etkileşim klasikle ortak. |
 | **KMode** | `kristal::kmode` | Kristal'in iki kipi (liste / kart boyutu); mevcut `ViewMode`'dan türetilir. |
+| **Theme / Look** | `src/gui/themes.rs`, `Settings::my_themes` | Kullanıcının kaydettiği görünüm ve taşıdığı ayarlar; paylaşım kodu, dosya ve Windows açık/koyu moduna bağlı tema çifti (ADR 0045). Hazır renk temaları `colors::Preset`. |
 | **CloseFx / TabCut** | `src/gui/slash.rs`, `Settings::tab_close_fx` | Sekme kapanış efekti: kılıç kesiği, canavar pençesi, vampir yarasaları ya da yok; bazı renk temaları (`Preset::fx`) kendi efektini seçer. |
 | **Updater** | `src/platform/update.rs`, `src/gui/updater_ui.rs` | GitHub Releases'tan sürüm denetimi, onaylı indirme + SHA-256 doğrulama + kurulum; Ayarlar → Sürüm (ADR 0014). |
+| **Hafifletme (Tune)** | `src/platform/tune.rs`, `src/gui/tune_ui.rs` | Ayarlar sayfası: bellek/CPU kullananlar, açılış programları, animasyonlar, Windows Search hizmeti (ADR 0015). |
+| **Kabuk süreci (Shell)** | `src/shell/` | `--shell` ile açılan ayrı süreç: Gezgin Fare görev çubuğu (Bar), Başlat (Start) ve bildirim (Center) panelleri, küçük kutular (Pop: gizli simgeler, ses, bildirim), pencere önizlemesi, masaüstü widget'ları ve Explorer'sız masaüstü (Desk) (ADR 0016–0019). |

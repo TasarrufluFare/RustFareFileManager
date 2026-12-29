@@ -82,3 +82,35 @@ Her satır 2–3 çalıştırmanın tipik değeri. Ölçüm: `bench\idle_bench.p
 - Açılıştaki çok saniyelik CPU patlamaları tüm bilgisayar dizininin yeniden taranmasıdır (önbellek 12 saatten eskiyse); disk/işletim sistemi işi, GPU'ya taşınamaz.
 - Dizin bellekte ~57 MB tutar (`%LOCALAPPDATA%\RustFare\index.bin` 56 MB).
 - Harici GPU ve wgpu daha hızlı değil, daha fazla CPU ve bellek kullanıyor. Karar: ADR 0003.
+
+## 5. Görev çubuğu ve medya widget’ı (26.12.2026)
+
+Aynı makinede ayrı bir test masaüstünde yalnızca `rustfare.exe --shell` süreci ölçüldü. Bir görev çubuğu ve medya widget’ı açık, Başlat paneli kapalıydı. Açılıştan 12 saniye sonra saniyede bir alınan üç örneğin medyanı:
+
+| Derleme | Özel bellek (MiB) | Çalışma kümesi (MiB) |
+|---|---:|---:|
+| Önceki debug, varsayılan Direct2D hedefi | 70,09 | 61,09 |
+| Aynı debug, yalnızca yazılım hedefi | 17,59 | 41,25 |
+| Son debug, yazılım hedefi ve yeni medya izleyicisi | 17,25 | 41,17 |
+| Önceki kurulum paketinin sürüm derlemesi | 68,67 | 57,41 |
+| Yeni kurulum paketinin sürüm derlemesi | 16,43 | 38,10 |
+
+Özel bellek: `PrivateMemorySize64`. Çalışma kümesi: `WorkingSet64`. Dosya yöneticisi, Explorer, açık Başlat paneli ve aktif medya oturumu bu ölçüme dahil değildir. Smooth’un yayımladığı değer, başka donanımdaki görünür masaüstü ölçümüdür. Karar: ADR 0026.
+
+## 6. Canlı dock animasyonu ve bellek (27.12.2026)
+
+Windows 10 19045 oturumunda, 1920×1080 ve %100 ölçekli ekranda sol dikey dock ölçüldü. Optimize derleme gerçek Direct2D pencerelerini açtı ve yedi uygulama grubu gösterdi. Test kopyası Windows çubuğunu gizleme ve bildirim alanına sahip olma işlemlerini atladı. Dosya yöneticisi ve masaüstü widget’ları ölçüme dahil edilmedi.
+
+| Gezgin Fare | Önce | Sonra |
+|---|---:|---:|
+| Çizim aralığı medyanı | 30 ms | 15 ms |
+| Çizim aralığı 95. yüzdelik | 32 ms | 26 ms |
+| 25 ms’yi aşan çizim aralıkları | %68,0 | %5,6 |
+| Boşta özel bellek | 14,85 MiB | 15,04 MiB |
+| Boşta çalışma kümesi | 38,18 MiB | 37,72 MiB |
+| Başlat açıkken özel bellek | 25,20 MiB | 25,97 MiB |
+| Bildirim paneli açıkken özel bellek | 26,50 MiB | 26,44 MiB |
+
+Açılıştan 12 saniye sonra saniyede bir beş boşta örneği alındı. Başlat ve bildirim paneli beşer kez açıldı. Kare aralıkları açılıştan sonraki ilk 300 ms içindeki `WM_PAINT` başlangıçlarından ölçüldü. Bunlar ekrana fiziksel olarak sunulan karelerin zamanları değildir. Panel belleği açılıştan 550 ms sonraki örneklerin medyanıdır. Kısa dock’ta sayfa düğmesi, tekerlekle ilk sayfaya dönüş ve durgun durumda çizim zamanlayıcısının kapanması doğrulandı.
+
+Smooth v0.6.0, geliştiricisinin Windows 11 ölçümünde tek 1080p ekran için 25 MB özel bellek ve Başlat listeyi gösterdikten sonra 36 MB bildiriyor. Smooth bu makinede çalıştırılmadı. Donanım, işletim sistemi ve etkin özellikler farklı olduğundan değerler referans olarak veriliyor. [Smooth v0.6.0 ölçümü](https://github.com/fursonek/smooth/blob/v0.6.0/README.md#what-it-costs)

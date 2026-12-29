@@ -3,6 +3,7 @@
 mod engine;
 mod gui;
 mod platform;
+mod shell;
 
 use eframe::egui;
 use gui::app;
@@ -81,6 +82,20 @@ fn main() -> eframe::Result<()> {
             "--unset-default-file-manager" => {
                 win::unset_default_file_manager(win::DEFAULT_FM_BASE);
                 std::process::exit(0);
+            }
+            "--shell" => {
+                shell::run(&std::env::args().skip(2).collect::<Vec<_>>());
+                std::process::exit(0);
+            }
+            "--dialog-guard" => {
+                let n = |i| std::env::args().nth(i).and_then(|a| a.parse::<isize>().ok());
+                if let (Some(pid), Some(dlg)) = (n(2), n(3)) {
+                    platform::pick::guard(pid as u32, dlg);
+                }
+                std::process::exit(0);
+            }
+            "--open" => {
+                std::process::exit(std::env::args_os().nth(2).map_or(1, |p| win::open_here(p.as_ref())));
             }
             "--version" => {
                 println!("{}", env!("CARGO_PKG_VERSION"));

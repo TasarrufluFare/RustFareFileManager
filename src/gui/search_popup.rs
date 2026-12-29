@@ -75,7 +75,7 @@ fn is_app(p: &Path) -> bool {
 /// Büyük/küçük harf ve Türkçe İ/ı/I/i farkını siler: `"İ".to_lowercase()` "i" + birleşik nokta (U+0307)
 /// verir; nokta atılır, ı da i'ye katlanır.
 fn fold(s: &str) -> String {
-    s.to_lowercase().replace('\u{307}', "").replace('ı', "i")
+    search_commands::fold(s)
 }
 
 /// Arama penceresinde bir seçim: bu aramada bu hedef kaç kez açıldı (Flow Launcher'ın `UserSelectedRecord` fikri).
@@ -320,6 +320,31 @@ impl Lists {
 }
 
 impl App {
+    /// Dock isteğinde kullanılan dikdörtgen fiziksel ekran pikselidir.
+    pub fn open_search_at_dock(&mut self, anchor: &str) {
+        let values: Vec<i32> = anchor.split(',').filter_map(|part| part.parse().ok()).collect();
+        let [left, top, right, bottom, edge] = values.as_slice() else {
+            self.open_search_popup(String::new());
+            return;
+        };
+        let scale = self.ctx.native_pixels_per_point().unwrap_or(1.0);
+        let work = win::work_area_at_cursor().map(|v| v as f32 / scale);
+        let bounds = [*left as f32 / scale, *top as f32 / scale, *right as f32 / scale, *bottom as f32 / scale];
+        self.open_search_popup(String::new());
+        let x = match edge {
+            0 => bounds[2] + 10.0,
+            1 => bounds[0] - SIZE.x - 10.0,
+            _ => (bounds[0] + bounds[2] - SIZE.x) / 2.0,
+        };
+        let y = match edge {
+            0 | 1 => bounds[1],
+            2 => bounds[3] + 10.0,
+            _ => bounds[1] - SIZE.y - 10.0,
+        };
+        self.search_popup.pos = pos2(x.clamp(work[0], (work[2] - SIZE.x).max(work[0])), y.clamp(work[1], (work[3] - SIZE.y).max(work[1])));
+        self.ctx.request_repaint();
+    }
+
     /// Arama penceresini `text` ile açar (Windows aramasına yazılmış metin; boş olabilir).
     pub fn open_search_popup(&mut self, text: String) {
         let _ = ROOT.set(self.ctx.clone());
@@ -360,7 +385,16 @@ impl App {
                 return l.clone();
             }
         }
+        let selected = self.search_popup.cache.as_ref()
+            .filter(|(old_key, _)| old_key.starts_with(&format!("{}|", self.search_popup.text)))
+            .and_then(|(_, lists)| lists.get(self.search_popup.sel))
+            .map(|item| item.target.clone());
         let l = Arc::new(self.build_lists());
+        if let Some(target) = selected {
+            if let Some(index) = l.pins.iter().chain(&l.apps).chain(&l.rest).position(|item| item.target == target) {
+                self.search_popup.sel = index;
+            }
+        }
         self.search_popup.cache = Some((key, l.clone()));
         l
     }
@@ -410,21 +444,26 @@ impl App {
         }
     }
 
+    /// Arama penceresinin ayarlardan türetilen görünümü.
+    fn popup_look(&self) -> Look {
+        let base = self.settings.area_fill(Area::Popup, self.theme_dark());
+        // Arka plan efekti yoksa saydam zemin masaüstünü bulanıklaştırmadan gösterir: okunmaz, opak yap.
+        let fill = if self.settings.effective_backdrop().dwm_value() > 1 { base } else { base.to_opaque() };
+        Look {
+            fill,
+            accent: self.accent_color(),
+            neon: if self.settings.search_neon { self.settings.search_neon_strength.clamp(0.0, 1.0) } else { 0.0 },
+            radius: self.settings.search_corner_radius,
+        }
+    }
+
     /// Açıksa arama penceresini çizer ve seçilen eylemi uygular (her karede çağrılır).
     pub fn show_search_popup(&mut self, ctx: &egui::Context) {
         if !self.search_popup.open {
             return;
         }
         let backdrop = self.settings.effective_backdrop();
-        let base = self.settings.area_fill(Area::Popup, self.theme_dark());
-        // Arka plan efekti yoksa saydam zemin masaüstünü bulanıklaştırmadan gösterir: okunmaz, opak yap.
-        let fill = if backdrop.dwm_value() > 1 { base } else { base.to_opaque() };
-        let look = Look {
-            fill,
-            accent: self.accent_color(),
-            neon: if self.settings.search_neon { self.settings.search_neon_strength.clamp(0.0, 1.0) } else { 0.0 },
-            radius: self.settings.search_corner_radius,
-        };
+        let look = self.popup_look();
         let dark = self.theme_dark();
         let lists = self.search_lists();
         let lists = lists.as_ref();
@@ -536,11 +575,11 @@ fn restart(p: &mut SearchPopup, root: &egui::Context) {
 }
 
 /// Simge dokusu (önbellekte yoksa arka planda istenir, gelene kadar `None`).
-fn icon(p: &mut SearchPopup, ctx: &egui::Context, target: &Path) -> Option<TextureHandle> {
+fn icon(tex: &mut HashMap<PathBuf, TextureHandle>, ctx: &egui::Context, target: &Path) -> Option<TextureHandle> {
     if target.to_string_lossy().starts_with(search_commands::CMD_PREFIX) {
         return None;
     }
-    if let Some(t) = p.tex.get(target) {
+    if let Some(t) = tex.get(target) {
         return Some(t.clone());
     }
     let img = ICONS.lock().unwrap().as_ref().and_then(|m| m.get(target).cloned());
@@ -552,7 +591,7 @@ fn icon(p: &mut SearchPopup, ctx: &egui::Context, target: &Path) -> Option<Textu
         Some(None) => None,
         Some(Some((w, h, px))) => {
             let t = ctx.load_texture(target.to_string_lossy(), egui::ColorImage::from_rgba_premultiplied([w, h], &px), egui::TextureOptions::LINEAR);
-            p.tex.insert(target.to_path_buf(), t.clone());
+            tex.insert(target.to_path_buf(), t.clone());
             Some(t)
         }
     }
@@ -572,7 +611,7 @@ fn glow(painter: &egui::Painter, rect: Rect, radius: u8, color: Color32, strengt
     }
 }
 
-/// Liste satırı: simge, ad, klasör. Tıklama seçer, çift tıklama açar, sağ tık sabitler.
+/// Uygulamalar tek tıklamayla açılır; dosya ve klasörler çift tıklamayla açılır.
 fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &Look, pin: Pin, action: &mut Option<Action>) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), egui::Sense::click());
     let selected = idx == p.sel;
@@ -584,7 +623,7 @@ fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &L
         ui.painter().rect_filled(rect, cr, ui.visuals().widgets.hovered.weak_bg_fill);
     }
     let icon_rect = Rect::from_center_size(pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y), vec2(ICON, ICON));
-    if let Some(t) = icon(p, ui.ctx(), &item.target) {
+    if let Some(t) = icon(&mut p.tex, ui.ctx(), &item.target) {
         ui.painter().image(t.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     } else if item.kind == Kind::Cmd {
         // Kabuk simgesi olmayan komutlar için vurgu renginde işaret.
@@ -612,9 +651,9 @@ fn row(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &L
     }
     if r.clicked() {
         p.sel = idx;
-    }
-    if r.double_clicked() {
-        *action = Some(Action::Open(item.clone()));
+        if item.kind == Kind::App || r.double_clicked() {
+            *action = Some(Action::Open(item.clone()));
+        }
     }
     pin_menu(&r, item, pin, action);
 }
@@ -630,7 +669,7 @@ fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &
         ui.painter().rect_filled(rect, cr, ui.visuals().widgets.hovered.weak_bg_fill);
     }
     let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 24.0), vec2(32.0, 32.0));
-    if let Some(t) = icon(p, ui.ctx(), &item.target) {
+    if let Some(t) = icon(&mut p.tex, ui.ctx(), &item.target) {
         ui.painter().image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     let color = ui.visuals().text_color();
@@ -640,9 +679,9 @@ fn tile(ui: &mut egui::Ui, p: &mut SearchPopup, item: &Item, idx: usize, look: &
     ui.painter().with_clip_rect(clip).galley(pos2(x, ir.bottom() + 4.0), name, color);
     if r.clicked() {
         p.sel = idx;
-    }
-    if r.double_clicked() {
-        *action = Some(Action::Open(item.clone()));
+        if item.kind == Kind::App || r.double_clicked() {
+            *action = Some(Action::Open(item.clone()));
+        }
     }
     pin_menu(&r, item, pin, action);
 }

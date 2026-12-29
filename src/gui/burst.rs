@@ -94,7 +94,7 @@ impl Burst {
 impl App {
     /// Kapanan arama penceresinin pikselleriyle patlamayı başlatır (ayar kapalıysa ya da görüntü alınamazsa hiçbir şey yapmaz).
     pub fn start_burst(&mut self, hwnd: isize, rect_points: Rect) {
-        if !self.settings.search_close_burst {
+        if !self.settings.search_close_burst || !win::animations_on() {
             return;
         }
         let Some(r) = win::window_rect(hwnd) else { return };

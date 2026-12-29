@@ -264,6 +264,62 @@ pub fn presets() -> Vec<Preset> {
             fx: Some(crate::gui::slash::CloseFx::Bats),
         },
         Preset {
+            // Siyah ekranda yeşil fosfor.
+            name: "Terminal",
+            accent: Some([60, 220, 120]),
+            colors: c([90, 240, 140], [196, 236, 206], [112, 164, 126], [4, 8, 5], [14, 24, 17], [9, 16, 11], [7, 12, 8], [8, 48, 22]),
+            fx: None,
+        },
+        Preset {
+            // Koyu grafit üzerinde kehribar.
+            name: "Kehribar",
+            accent: Some([240, 170, 60]),
+            colors: c([248, 190, 90], [232, 228, 220], [160, 152, 138], [14, 14, 16], [32, 31, 33], [23, 23, 25], [19, 19, 21], [64, 42, 10]),
+            fx: None,
+        },
+        Preset {
+            // Koyu lal zemin, parlak yakut vurgu.
+            name: "Yakut",
+            accent: Some([236, 60, 92]),
+            colors: c([255, 142, 160], [252, 236, 240], [198, 146, 158], [36, 8, 17], [62, 18, 32], [50, 13, 25], [43, 11, 21], [96, 14, 38]),
+            fx: None,
+        },
+        Preset {
+            // Derin deniz yeşili, parlak turkuaz.
+            name: "Lagün",
+            accent: Some([40, 208, 190]),
+            colors: c([92, 226, 208], [224, 246, 244], [134, 178, 180], [5, 28, 33], [14, 52, 59], [9, 40, 46], [8, 35, 41], [6, 84, 92]),
+            fx: None,
+        },
+        Preset {
+            // Windows 7 camını andıran mavi.
+            name: "Aero",
+            accent: Some([120, 200, 250]),
+            colors: c([255, 224, 130], [242, 248, 255], [180, 202, 226], [30, 52, 80], [54, 84, 120], [42, 68, 100], [36, 60, 90], [60, 120, 180]),
+            fx: None,
+        },
+        Preset {
+            // Uçuk pembe kâğıt, ahududu vurgu.
+            name: "Sakura",
+            accent: Some([204, 44, 112]),
+            colors: c([184, 34, 98], [64, 28, 46], [134, 86, 106], [248, 214, 228], [255, 242, 247], [252, 230, 239], [255, 248, 251], [244, 150, 190]),
+            fx: None,
+        },
+        Preset {
+            // Sıcak fildişi ve altın.
+            name: "Fildişi",
+            accent: Some([160, 118, 36]),
+            colors: c([138, 98, 22], [36, 32, 26], [116, 108, 92], [232, 223, 202], [250, 247, 239], [242, 236, 222], [254, 252, 246], [220, 190, 120]),
+            fx: None,
+        },
+        Preset {
+            // Düğme grisi, lacivert başlık, beyaz dosya alanı.
+            name: "Retro 98",
+            accent: Some([0, 0, 128]),
+            colors: c([0, 0, 128], [0, 0, 0], [84, 84, 84], [0, 0, 128], [196, 196, 196], [208, 208, 206], [255, 255, 255], [128, 128, 160]),
+            fx: None,
+        },
+        Preset {
             name: "Yüksek kontrast",
             accent: Some([255, 230, 0]),
             colors: c([255, 230, 0], [255, 255, 255], [200, 200, 200], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]),
@@ -392,6 +448,23 @@ mod tests {
                     assert!(contrast(rgb(c.folder_text.unwrap()), b) >= 4.5, "{name} klasör");
                     assert!(contrast(rgb(c.file_text.unwrap()), b) >= 4.5, "{name} dosya");
                     assert!(contrast(rgb(c.secondary_text.unwrap()), b) >= 3.0, "{name} ikincil");
+                }
+            }
+        }
+    }
+
+    /// Bütün hazır temalarda dosya listesi okunur, saydamlık tonu karışınca da; adlar tekrar etmez.
+    #[test]
+    fn every_preset_is_readable() {
+        let all = presets();
+        for (i, p) in all.iter().enumerate() {
+            assert!(all[..i].iter().all(|q| q.name != p.name), "{}", p.name);
+            let c = &p.colors;
+            let (Some(content), Some(tint)) = (c.content.map(rgb), c.tint.map(rgb)) else { continue };
+            for (bg, name_min, second_min) in [(content, 4.5, 3.0), (lerp(content, tint, c.tint_strength), 3.0, 2.0)] {
+                for (what, v, min) in [("klasör", c.folder_text, name_min), ("dosya", c.file_text, name_min), ("ikincil", c.secondary_text, second_min)] {
+                    let k = contrast(rgb(v.unwrap()), bg);
+                    assert!(k >= min, "{}: {what} {k:.2} < {min}", p.name);
                 }
             }
         }
